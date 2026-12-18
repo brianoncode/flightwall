@@ -48,7 +48,7 @@ else:
     import paths
 
 APP = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.1.0'
+VERSION = '0.1.1'
 UA = {'User-Agent': 'flightwall/%s (home flight display; github.com/mthole/flightwall)' % VERSION}
 NM_FT = 6076.12
 
