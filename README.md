@@ -9,13 +9,13 @@ screen turns into a split-flap departures board: the flight, where it's going, h
 
 <p>
   <img src="docs/img/flyover.jpg" alt="Flyover board" width="49%">
-  <img src="docs/img/dome.jpg" alt="Sky view" width="49%">
+  <img src="docs/img/timelapse-long-exposure.jpg" alt="Time-lapse: 19 days of flights at once" width="49%">
 </p>
 
-*Above: the map, the flyover board, and the sky view (looking straight up: overhead in the middle, the horizon at
-the rim, so no ground map). The pictures use the built-in demo data (`?demo=scope`, `?demo=flyover`) around downtown
-Portland, with PDX landing west: a Delta A330 from Amsterdam on its downwind leg, and the dashed line showing how it
-will turn in to land. Yours is drawn around your own home, with live traffic.*
+*Above: the map, the flyover board, and the [time-lapse](#time-lapse) of 19 real days. The map and the board use
+the built-in demo data (`?demo=scope`, `?demo=flyover`) around downtown Portland, with PDX landing west: a Delta A330
+from Amsterdam on its downwind leg, and the dashed line showing how it will turn in to land. Yours is drawn around
+your own home, with live traffic.*
 
 ## What it does
 
@@ -45,7 +45,9 @@ Every pass is kept, and each night at about 03:20 Flightwall turns the last 30 d
 After a week or two you can see the shape of it: the approach and departure corridors, which way the airport is
 landing, the training circuits round the small fields, the helicopter routes, and the morning and evening rushes.
 
-![Long exposure: 19 days at once](docs/img/timelapse-long-exposure.jpg)
+![Long exposure coloured by runway direction: 19 days at once](docs/img/timelapse-runways.jpg)
+
+*Long exposure, coloured by which way PDX was landing: two different skies over the same city.*
 
 - **Replay:** every flight on the map minute by minute, at 5 minutes to 4 hours a second, with the runway direction in
   use at the main airport (the area's biggest with a long runway) and, in the US, its wind and cloud.
@@ -108,6 +110,10 @@ It works best as the only card in a **Panel** view, where it fills the screen. I
 | `kiosk` | off; on in Kiosk Satellite | On a wall tablet: a tap fires `flightwall_dismiss` (the blueprint sends the tablet back) instead of stepping to the next aircraft. |
 | `aspect_ratio` | `16/10` | Outside panel and sections views, which size the card themselves. |
 | `page` | | `history` for the time-lapse page. |
+
+<img src="docs/img/dome.jpg" alt="The sky view" width="49%">
+
+*`view: dome`: the sky as you see it lying on your back, overhead in the middle and the horizon at the rim.*
 
 The card loads the page through Home Assistant at a secret address that only signed-in users are given. So it works
 anywhere your dashboard works (https, Nabu Casa, a VPN), and nobody without the address can open it. Distances and
