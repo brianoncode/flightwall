@@ -53,9 +53,26 @@ class FlightwallCard extends HTMLElement {
   _size() {
     if (!this._card) return;
     const fill = this._panel || this._grid;
-    const h = this._grid ? '100%' : this._panel ? 'calc(100vh - var(--header-height, 56px) - env(safe-area-inset-top, 0px))' : 'auto';
+    // A panel view fills the window below wherever the card really starts: measured, not assumed, because
+    // kiosk setups hide the header (a fixed "100vh minus the header" left a blank band on the wall tablet).
+    const h = this._grid ? '100%' : this._panel ? this._panelHeight() : 'auto';
     this._card.style.setProperty('--fw-h', h);
     this._card.style.setProperty('--fw-ar', fill ? 'auto' : String((this._c && this._c.aspect_ratio) || '16/10'));
+    if (this._panel && !this._onResize) {
+      this._onResize = () => this._size();
+      window.addEventListener('resize', this._onResize);
+      requestAnimationFrame(() => requestAnimationFrame(this._onResize));   // once the view has laid out
+    }
+  }
+
+  _panelHeight() {
+    if (!this.isConnected) return 'calc(100vh - var(--header-height, 56px) - env(safe-area-inset-top, 0px))';
+    const top = Math.max(0, this.getBoundingClientRect().top + (window.scrollY || 0));
+    return `${Math.floor(window.innerHeight - Math.min(top, window.innerHeight / 2))}px`;
+  }
+
+  disconnectedCallback() {
+    if (this._onResize) { window.removeEventListener('resize', this._onResize); this._onResize = null; }
   }
 
   _say(html) { this._card.classList.add('off'); this._card.querySelector('.m').innerHTML = html; }
