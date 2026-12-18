@@ -13,13 +13,22 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const hhmm = (d) => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 const compass = (deg) => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(deg / 45) % 8];
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// a runway's direction in words: the nearest of N/E/S/W if within 30° of it (PDX's 119° runway is "eastbound"), else the diagonal
+const bound = (deg) => { const a = ((deg % 360) + 360) % 360, c = Math.round(a / 90) % 4, off = Math.abs(((a - c * 90 + 540) % 360) - 180);
+  return (off <= 30 ? ['north', 'east', 'south', 'west'][c] : ['northeast', 'southeast', 'southwest', 'northwest'][Math.floor(a / 90) % 4]) + 'bound'; };
+let METRIC = false, RWY = ['one way', 'the other way'];          // set from the data: units, and the main runway's heading
+const DU = () => (METRIC ? 1.852 : MI);                           // display units per nautical mile
+const DU_N = () => (METRIC ? 'km' : 'mi');
+const altText = (ft) => (METRIC ? fmt(Math.round(ft * 0.3048 / 50) * 50) + ' m' : fmt(Math.round(ft / 100) * 100) + ' ft');
+const RINGS = () => (METRIC ? [5, 15, 30] : [5, 10, 20]);
 
 let M, X, Y, A, T, TR = [], base = null, AIR = 'the airport';
 const S = { mode: 'replay', colour: 'role', hidden: new Set(), speed: 20, playing: true, keep: true, t: 0, tod: 0, zoom: 22, expo: null, heads: [], w: 0, h: 0, dpr: 1, cx: 0, cy: 0, k: 1 };
 
 const COLOURS = {
   role: { name: 'Activity', items: () => [['Landing at ' + AIR, 0], ['Taking off from ' + AIR, 1], ['Local flying', 2], ['Passing through', 3]], of: (tr) => tr.role },
-  flow: { name: 'Runway direction', items: () => [['While ' + AIR + ' ran eastbound', 0], ['While ' + AIR + ' ran westbound', 1]], of: (tr) => (tr.flow === 2 ? 1 : tr.flow === 1 ? 0 : 3) },
+  flow: { name: 'Runway direction', items: () => [['While ' + AIR + ' ran ' + RWY[0], 0], ['While ' + AIR + ' ran ' + RWY[1], 1]], of: (tr) => (tr.flow === 2 ? 1 : tr.flow === 1 ? 0 : 3) },
   kind: { name: 'Aircraft', items: () => [['Airliners and large jets', 0], ['Small aircraft', 1], ['Helicopters', 2], ['Other and unknown', 3]], of: (tr) => tr.kind },
   alt: { name: 'Altitude', items: () => null, of: () => 0 },
 };
@@ -27,23 +36,34 @@ const band = (a25) => Math.min(10, Math.floor(a25 * 25 / 4000));          // alt
 
 // ---------------------------------------------------------------- data
 async function load() {
-  M = await (await fetch('./history-data.json', { cache: 'no-store' })).json();
+  const res = await fetch('./history-data.json', { cache: 'no-store' }).catch(() => null);
+  if (!res || !res.ok) {            // a new install: history.py makes the first one about an hour after recording starts
+    document.body.classList.add('empty');
+    $('load').textContent = 'No time-lapse yet. The first one is made about an hour after the first flights are recorded, then every night.';
+    setTimeout(() => location.reload(), 10 * 60 * 1000);
+    return false;
+  }
+  M = await res.json();
+  METRIC = M.units === 'metric';
+  if (M.runway_deg != null) RWY = [bound(M.runway_deg), bound(M.runway_deg + 180)];
+  else delete COLOURS.flow;         // no airport with a known runway: nothing to colour by
   const buf = await (await fetch('./history-data.bin?v=' + M.generated)).arrayBuffer();
   const N = new DataView(buf).getUint32(0, true);
   X = new Int16Array(buf, 4, N); Y = new Int16Array(buf, 4 + 2 * N, N); A = new Uint16Array(buf, 4 + 4 * N, N); T = new Uint16Array(buf, 4 + 6 * N, N);
   try { base = await (await fetch('./basemap.json')).json(); } catch (e) { base = null; }
-  AIR = (M.airports[0] || {}).id || 'the airport';
+  AIR = esc(M.main_airport || (M.airports[0] || {}).id || 'the airport');
   TR = M.tracks.map((r) => {
     const d = new Date(r[0] * 1000);
     return { t0: r[0], off: r[1], n: r[2], kind: r[3], role: r[4], flow: r[5], cs: r[6], type: r[7], dest: r[8], dur: T[r[1] + r[2] - 1],
       tod: d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() };
   });
   const d0 = new Date(TR[0].t0 * 1000); d0.setHours(0, 0, 0, 0);
-  const last = TR[TR.length - 1]; const d1 = new Date((last.t0 + last.dur) * 1000); d1.setHours(24, 0, 0, 0);
-  S.tA = d0 / 1000; S.tB = d1 / 1000; S.tLast = last.t0 + last.dur; S.t = TR[0].t0; S.nDays = Math.round((S.tB - S.tA) / 86400);
+  const end = TR.reduce((m, tr) => Math.max(m, tr.t0 + tr.dur), 0);      // (the last to start is not always the last to land)
+  const d1 = new Date(end * 1000); d1.setHours(24, 0, 0, 0);
+  S.tA = d0 / 1000; S.tB = d1 / 1000; S.tLast = end; S.t = TR[0].t0; S.nDays = Math.round((S.tB - S.tA) / 86400);
   const f = (t) => { const d = new Date(t * 1000); return MON[d.getMonth()] + ' ' + d.getDate(); };
   S.zoom = M.radius_nm;
-  $('sub').textContent = `${f(TR[0].t0)} to ${f(S.tLast)} · ${fmt(TR.length)} passes within ${Math.round(M.radius_nm * MI)} miles of ${M.where || 'home'}`;
+  $('sub').textContent = `${f(TR[0].t0)} to ${f(S.tLast)} · ${fmt(TR.length)} passes within ${Math.round(M.radius_nm * DU())} ${METRIC ? 'kilometres' : 'miles'} of ${M.where || 'home'}`;
   if (M.shared) for (const el of document.querySelectorAll('.homeonly')) el.remove();
   $('load').remove();
 }
@@ -90,11 +110,13 @@ function drawBase() {
   // labels live on their own canvas, above the trails, so they stay readable however dense the traffic
   const L = C.labels; L.setTransform(1, 0, 0, 1, 0, 0); L.clearRect(0, 0, S.w * d, S.h * d); L.save(); clip(L);
   L.setLineDash([4 * d, 9 * d]); L.strokeStyle = 'rgba(255,255,255,.13)'; L.lineWidth = 1 * d;
-  for (const mi of [5, 10, 20]) { const r = mi / MI * S.k; if (r < S.R) { L.beginPath(); L.arc(S.cx, S.cy, r, 0, 2 * Math.PI); L.stroke(); } }
+  for (const mi of RINGS()) { const r = mi / DU() * S.k; if (r < S.R) { L.beginPath(); L.arc(S.cx, S.cy, r, 0, 2 * Math.PI); L.stroke(); } }
   L.setLineDash([]); L.lineJoin = 'round';
   const text = (s, x, y, size, weight, fill, align = 'center') => { L.font = `${weight} ${size * d}px BC, system-ui`; L.textAlign = align; L.lineWidth = 4 * d; L.strokeStyle = 'rgba(6,10,18,.85)'; L.strokeText(s, x, y); L.fillStyle = fill; L.fillText(s, x, y); };
-  for (const mi of [5, 10, 20]) { const r = mi / MI * S.k; if (r < S.R - 30 * d) text(mi + ' MI', S.cx - r * 0.7071 - 5 * d, S.cy - r * 0.7071 - 3 * d, 13, 500, 'rgba(143,163,194,.8)', 'right'); }
-  for (const p of M.places) { if (Math.hypot(p.x, p.y) > S.zoom * 0.9) continue; const [x, y] = px(p.x, p.y); text(p.name.toUpperCase(), x, y + 5 * d, p.big ? 17 : 13, 600, p.big ? 'rgba(207,219,238,.75)' : 'rgba(207,219,238,.5)'); }
+  for (const mi of RINGS()) { const r = mi / DU() * S.k; if (r < S.R - 30 * d) text(mi + ' ' + DU_N().toUpperCase(), S.cx - r * 0.7071 - 5 * d, S.cy - r * 0.7071 - 3 * d, 13, 500, 'rgba(143,163,194,.8)', 'right'); }
+  for (const p of M.places) { if (Math.hypot(p.x, p.y) > S.zoom * 0.9) continue; const [x, y] = px(p.x, p.y);
+    const clash = M.airports.some((a) => { const [ax, ay] = px(a.x, a.y); return Math.abs(ay - y) < 22 * d && ax - x > -30 * d && ax - x < 110 * d; });   // a town under an airport code (Vancouver, VUO): drop the town a line
+    text(p.name.toUpperCase(), x, y + (clash ? 26 : 5) * d, p.big ? 17 : 13, 600, p.big ? 'rgba(207,219,238,.75)' : 'rgba(207,219,238,.5)'); }
   for (const a of M.airports) { if (Math.hypot(a.x, a.y) > S.zoom * 0.94) continue; const [x, y] = px(a.x, a.y); text(a.id, x + 8 * d, y - 7 * d, 15, 800, 'rgba(255,255,255,.9)', 'left'); }
   L.restore();
   L.fillStyle = '#fff'; L.strokeStyle = 'rgba(6,10,18,.9)'; L.lineWidth = 2 * d; const s = 6 * d;          // home (not in a shared copy)
@@ -183,10 +205,10 @@ function hud() {
   const d = new Date(S.t * 1000), fl = lookup(M.flow, S.t), w = lookup(M.wx, S.t);
   $('day').textContent = `${DAYS[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}`; $('clock').textContent = hhmm(d);
   let html = `<span>In the air</span><b>${S.heads.length}</b>`;
-  if (fl) html += `<span>${AIR} runways</span><b>${fl[1] === 1 ? '→ eastbound' : '← westbound'}</b>`;
+  if (fl) html += `<span>${AIR} runways</span><b>${fl[1] === 1 ? RWY[0] : RWY[1]}</b>`;
   if (w && S.t - w[0] < 3 * 3600) {
     html += `<span>Wind</span><b>${w[2] < 1 || w[1] === null ? 'calm' : 'from the ' + compass(w[1]) + ', ' + Math.round(w[2]) + ' kt' + (w[3] ? ' gusting ' + Math.round(w[3]) : '')}</b>`;
-    html += `<span>Cloud</span><b>${w[4] === null ? 'no ceiling' : 'ceiling ' + fmt(w[4]) + ' ft'}${w[5] !== null && w[5] < 6 ? ', visibility ' + w[5] + ' mi' : ''}</b>`;
+    html += `<span>Cloud</span><b>${w[4] === null ? 'no ceiling' : 'ceiling ' + altText(w[4])}${w[5] !== null && w[5] < 6 ? ', visibility ' + (METRIC ? Math.round(w[5] * 1.609 * 10) / 10 + ' km' : w[5] + ' mi') : ''}</b>`;
   }
   $('facts').innerHTML = html;
 }
@@ -198,7 +220,7 @@ function legend() {
   const el = $('legend'), items = COLOURS[S.colour].items(); el.innerHTML = '';
   $('leglbl').textContent = items ? 'Legend · click to hide' : 'Legend';
   if (!items) {
-    el.innerHTML = `<div class="ramp">${SEQ.map((c) => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>near the ground</span><span>20,000 ft</span><span>40,000 ft and up</span></div>`; return;
+    el.innerHTML = `<div class="ramp">${SEQ.map((c) => `<i style="background:${c}"></i>`).join('')}</div><div class="rampl"><span>near the ground</span><span>${altText(20000)}</span><span>${altText(40000)} and up</span></div>`; return;
   }
   const counts = {}; for (const tr of TR) { const k = COLOURS[S.colour].of(tr); counts[k] = (counts[k] || 0) + 1; }
   for (const [label, k] of items) {
@@ -282,8 +304,8 @@ function pointer() {
     let html;
     if (day) html = `<b>${String(Math.floor(t / 3600)).padStart(2, '0')}:${String(Math.floor(t % 3600 / 60)).padStart(2, '0')}</b><br>${S.bins[i].toFixed(1)} aircraft in the air on average`;
     else { const d = new Date(t * 1000), fl = lookup(M.flow, t), w = lookup(M.wx, t);
-      html = `<b>${DAYS[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}, ${hhmm(d)}</b><br>about ${S.bins[i].toFixed(1)} aircraft in the air` + (fl ? `<br>${AIR} runways ${fl[1] === 1 ? 'eastbound' : 'westbound'}` : '') +
-        (w && t - w[0] < 3 * 3600 ? `<br>${w[2] < 1 ? 'calm' : 'wind from the ' + compass(w[1] || 0) + ', ' + Math.round(w[2]) + ' kt'}${w[4] !== null ? ', ceiling ' + fmt(w[4]) + ' ft' : ''}` : ''); }
+      html = `<b>${DAYS[d.getDay()]} ${MON[d.getMonth()]} ${d.getDate()}, ${hhmm(d)}</b><br>about ${S.bins[i].toFixed(1)} aircraft in the air` + (fl ? `<br>${AIR} runways ${fl[1] === 1 ? RWY[0] : RWY[1]}` : '') +
+        (w && t - w[0] < 3 * 3600 ? `<br>${w[2] < 1 ? 'calm' : 'wind from the ' + compass(w[1] || 0) + ', ' + Math.round(w[2]) + ' kt'}${w[4] !== null ? ', ceiling ' + altText(w[4]) : ''}` : ''); }
     tip(html, e.clientX, e.clientY); if (S.mode === 'expo') drawTimeline();
   };
   tl.onpointerleave = () => { S.hoverX = undefined; tip(null); if (S.mode === 'expo') drawTimeline(); };
@@ -293,12 +315,14 @@ function pointer() {
     let best = null, bd = 18;
     for (const h of S.heads) { const dd = Math.hypot(h[0] - e.offsetX, h[1] - e.offsetY); if (dd < bd) { bd = dd; best = h; } }
     if (!best || S.mode === 'expo') { tip(null); return; }
-    const tr = best[2]; tip(`<b>${tr.cs || 'No callsign'}</b>${tr.type ? ' · ' + tr.type : ''}<br>${fmt(Math.round(best[3] * 25 / 100) * 100)} ft · ${ROLE()[tr.role]}${tr.dest && tr.role !== 0 ? '<br>to ' + tr.dest : ''}`, e.clientX, e.clientY);
+    const tr = best[2]; tip(`<b>${esc(tr.cs) || 'No callsign'}</b>${tr.type ? ' · ' + esc(tr.type) : ''}<br>${altText(best[3] * 25)} · ${ROLE()[tr.role]}${tr.dest && tr.role !== 0 ? '<br>to ' + esc(tr.dest) : ''}`, e.clientX, e.clientY);
   };
   top.onpointerleave = () => tip(null);
 }
 
-await load(); controls(); table(); pointer(); addEventListener('resize', resize);
-if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
-resize(); requestAnimationFrame(frame);
+if (await load() !== false) {
+  controls(); table(); pointer(); addEventListener('resize', resize);
+  if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
+  resize(); requestAnimationFrame(frame);
+}
 window.historyView = S;

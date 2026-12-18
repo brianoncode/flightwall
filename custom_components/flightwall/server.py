@@ -48,7 +48,7 @@ else:
     import paths
 
 APP = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.1.1'
+VERSION = '0.1.2'
 UA = {'User-Agent': 'flightwall/%s (home flight display; github.com/mthole/flightwall)' % VERSION}
 NM_FT = 6076.12
 
@@ -63,6 +63,10 @@ AERO_KEY = ''
 NOTIFY = None        # inside Home Assistant: called with each event payload instead of a webhook
 OVERRIDES = {}       # config values the host knows better (Home Assistant: the home elevation)
 STOP = threading.Event()
+_threads = []        # this run's threads, so stop() can wait for them before a reload starts new ones
+_proc = {'p': None}  # the time-lapse build (history.py) while it runs
+_errs = {'t': 0.0, 'n': 0}
+_writable = {'ok': True}
 
 
 def configure(home, data, aero_key='', webhook='', config=None, notify=None, overrides=None):
@@ -93,6 +97,16 @@ fa = {}              # callsign -> {'t': ts, 'hex': hex, 'r': route dict | None}
 fa_q = []            # (callsign, hex, registration) waiting for a FlightAware lookup
 fa_used = {'day': '', 'day_n': 0, 'month': '', 'month_n': 0}
 cache_dirty = False
+
+
+def log_error(what, e):
+    """Log an unexpected error with its traceback, at most once a minute (a broken feed record repeats every poll)."""
+    import traceback
+    _errs['n'] += 1
+    if time.time() - _errs['t'] > 60:
+        _errs['t'] = time.time()
+        log('%s (%d since the last report): %r\n%s' % (what, _errs['n'], e, traceback.format_exc(limit=4)))
+        _errs['n'] = 0
 
 
 def log(*a):
@@ -157,8 +171,8 @@ def set_main_airport(c):
 
 # ---------------------------------------------------------------- geometry
 def to_xy(lat, lon):
-    """nm east / north of home (flat-earth is fine inside 60 nm)."""
-    return (lon - HOME[1]) * 60.0 * COSLAT, (lat - HOME[0]) * 60.0
+    """nm east / north of home (flat-earth is fine inside 60 nm). Longitude wraps, for homes near 180°."""
+    return ((lon - HOME[1] + 180.0) % 360.0 - 180.0) * 60.0 * COSLAT, (lat - HOME[0]) * 60.0
 
 
 def gc_dist(a, b):
@@ -344,11 +358,13 @@ def fetch_adsbdb(cs, m):
         if e.code in (400, 404):         # 400: not a callsign as far as adsbdb is concerned. Asking again cannot help.
             return [], False
         log('adsbdb', cs, 'HTTP', e.code)
-        time.sleep(20 if e.code == 429 else 2)
+        STOP.wait(20 if e.code == 429 else 2)
         return [], True
     except Exception as e:
         log('adsbdb', cs, 'error', str(e)[:80])
         return [], True
+    if not isinstance(fr, dict) or not isinstance(fr.get('origin'), dict) or not isinstance(fr.get('destination'), dict):
+        return [], False
     al = fr.get('airline') or {}
     with lock:
         if m and al.get('name'):
@@ -367,22 +383,29 @@ def lookup_worker():
             if lookup_q:
                 cs = lookup_q[0]
         if cs:
-            m = AIRLINE_CS.match(cs)
-            vrs = fetch_vrs(cs)          # (network calls are made WITHOUT the lock: the poll loop must never wait on them)
-            time.sleep(0.4)
-            adb, retry = fetch_adsbdb(cs, m)
-            with lock:
-                need_al = bool(m) and m.group(1) not in airlines
-            if need_al:                  # adsbdb did not know the flight: ask it about the airline alone
-                try:
-                    al = (http_json('https://api.adsbdb.com/v0/airline/' + m.group(1)).get('response') or [{}])[0]
-                    a = {'name': al['name'], 'iata': al.get('iata') or ''} if al.get('name') else None
-                except Exception:
-                    a = None
+            try:
+                m = AIRLINE_CS.match(cs)
+                vrs = fetch_vrs(cs)          # (network calls are made WITHOUT the lock: the poll loop must never wait on them)
+                stop.wait(0.4)
+                adb, retry = fetch_adsbdb(cs, m)
                 with lock:
-                    airlines[m.group(1)] = {'t': time.time(), 'a': a}
+                    need_al = bool(m) and m.group(1) not in airlines
+                if need_al:                  # adsbdb did not know the flight: ask it about the airline alone
+                    try:
+                        al = (http_json('https://api.adsbdb.com/v0/airline/' + m.group(1)).get('response') or [{}])[0]
+                        a = {'name': al['name'], 'iata': al.get('iata') or ''} if al.get('name') else None
+                    except Exception:
+                        a = None
+                    with lock:
+                        airlines[m.group(1)] = {'t': time.time(), 'a': a}
+            except Exception as e:           # an answer in a shape nobody expected: skip this callsign for a while
+                log_error('route lookup for %s failed' % cs, e)
+                vrs, adb, retry = [], [], True
+            if stop.is_set():                # unloaded meanwhile: the next run starts with a clean queue
+                break
             with lock:
-                lookup_q.pop(0)
+                if cs in lookup_q:
+                    lookup_q.remove(cs)
                 if vrs or adb or not retry:
                     routes[cs] = {'t': time.time(), 'c': vrs + adb}
                     cache_dirty = True
@@ -410,11 +433,12 @@ def save_cache():
                     'airlines': {k: v for k, v in airlines.items() if now - v['t'] < 90 * 86400},
                     'learned': {k: v for k, v in learned.items() if now - v['t'] < 60 * 86400},
                     'airports': airports}
-            cache_dirty = False
-        tmp = os.path.join(DATA, '.cache.json.new')
+            body = json.loads(json.dumps(body))      # a copy made under the lock: the workers keep changing these
+        tmp = os.path.join(DATA, '.cache.json.%d.new' % threading.get_ident())
         with open(tmp, 'w') as f:
             json.dump(body, f)
         os.replace(tmp, os.path.join(DATA, 'cache.json'))
+        cache_dirty = False
     except Exception as e:
         log('cache save failed:', e)
 
@@ -476,6 +500,8 @@ def fa_pick(flights, reg):
 def fa_budget_ok(now):
     """Roll the day / month counters and say whether another lookup fits. Lock held."""
     a = cfg().get('aeroapi', {})
+    if fa_used.get('broken'):         # the counter could not be read or saved: paid lookups stop rather than guess
+        return False
     day, month = time.strftime('%Y-%m-%d', time.localtime(now)), time.strftime('%Y-%m', time.localtime(now))
     if fa_used['day'] != day:
         fa_used.update(day=day, day_n=0)
@@ -513,6 +539,26 @@ def want_fa(t, now):
     fa_q.append((cs, t['id'], t.get('reg') or ''))
 
 
+def save_fa_used():
+    """Write the FlightAware counters (atomically). Called BEFORE each paid request, so a crash or power cut can never
+    hand out a fresh allowance for lookups already made. If they cannot be written, paid lookups stop."""
+    with lock:
+        used = {k: v for k, v in fa_used.items() if k != 'broken'}
+    try:
+        tmp = os.path.join(DATA, '.aeroapi.json.new')
+        with open(tmp, 'w') as f:
+            json.dump(used, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(DATA, 'aeroapi.json'))
+        return True
+    except Exception as e:
+        log('aeroapi counter save failed, so no more FlightAware lookups until restart:', e)
+        with lock:
+            fa_used['broken'] = True
+        return False
+
+
 def fa_worker():
     global cache_dirty
     stop = STOP
@@ -526,30 +572,27 @@ def fa_worker():
             continue
         cs, hx, reg = job
         r = None
-        try:
-            req = urllib.request.Request('https://aeroapi.flightaware.com/aeroapi/flights/%s?max_pages=1' % urllib.parse.quote(cs),
-                                         headers={**UA, 'x-apikey': AERO_KEY})
-            with urllib.request.urlopen(req, timeout=10) as resp:
-                r = fa_pick(json.loads(resp.read()).get('flights'), reg)
-            log('aeroapi %s -> %s' % (cs, ('%s-%s' % (r['o']['iata'], r['d']['iata'])) if r else 'nothing in the air'))
-        except urllib.error.HTTPError as e:
-            log('aeroapi %s HTTP %d' % (cs, e.code))
-        except Exception as e:
-            log('aeroapi %s error %s' % (cs, str(e)[:80]))
+        if save_fa_used():               # the count is on disk before the request is made
+            try:
+                req = urllib.request.Request('https://aeroapi.flightaware.com/aeroapi/flights/%s?max_pages=1' % urllib.parse.quote(cs),
+                                             headers={**UA, 'x-apikey': AERO_KEY})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    r = fa_pick(json.loads(resp.read()).get('flights'), reg)
+                log('aeroapi %s -> %s' % (cs, ('%s-%s' % (r['o']['iata'], r['d']['iata'])) if r else 'nothing in the air'))
+            except urllib.error.HTTPError as e:
+                log('aeroapi %s HTTP %d' % (cs, e.code))
+            except Exception as e:
+                log('aeroapi %s error %s' % (cs, str(e)[:80]))
         with lock:
-            fa[cs] = {'t': time.time(), 'hex': hx, 'r': r}
-            if r:                        # remember it: tomorrow's flight with this number very likely flies the same route
-                learned[cs] = {'t': time.time(), 'o': {'iata': r['o']['iata'], 'city': r['o']['city']}, 'd': {'iata': r['d']['iata'], 'city': r['d']['city']}}
-                cache_dirty = True
-            fa_q.pop(0)
+            if job in fa_q:
+                fa_q.remove(job)
+            if not stop.is_set():
+                fa[cs] = {'t': time.time(), 'hex': hx, 'r': r}
+                if r:                        # remember it: tomorrow's flight with this number very likely flies the same route
+                    learned[cs] = {'t': time.time(), 'o': {'iata': r['o']['iata'], 'city': r['o']['city']}, 'd': {'iata': r['d']['iata'], 'city': r['d']['city']}}
+                    cache_dirty = True
             for k in [k for k, v in fa.items() if time.time() - v['t'] > 2 * FA_TTL]:
                 del fa[k]
-            used = dict(fa_used)
-        try:
-            with open(os.path.join(DATA, 'aeroapi.json'), 'w') as f:
-                json.dump(used, f)
-        except Exception as e:
-            log('aeroapi counter save failed:', e)
         stop.wait(6.5)              # Personal tier: 10 result sets a minute
 
 
@@ -709,20 +752,28 @@ def fetch():
 
 
 def ingest(sample, now):
-    """Merge one adsb.fi sample into `tracks`. Lock held."""
+    """Merge one adsb.fi sample into `tracks`. Lock held. A record that breaks the rules is skipped, never fatal."""
     for a in sample.get('ac') or []:
+        try:
+            _ingest_one(a, now)
+        except Exception as e:
+            log_error('skipped an aircraft record', e)
+
+
+def _ingest_one(a, now):
+    if True:
         if 'lat' not in a or 'lon' not in a:
-            continue
+            return
         alt = a.get('alt_baro')
         if alt == 'ground':
-            continue
+            return
         if not isinstance(alt, (int, float)):
             alt = a.get('alt_geom')
         if not isinstance(alt, (int, float)):
-            continue
+            return
         seen = a.get('seen_pos') or 0
         if seen > 20:
-            continue
+            return
         gs, trk = a.get('gs'), a.get('track')
         x, y = to_xy(a['lat'], a['lon'])
         vx = vy = 0.0
@@ -1000,34 +1051,39 @@ def poll_loop():
             backoff = 15
             sample = None
             feed['said'] = None
-        hooks = []
-        with lock:
-            if sample is not None:
-                ingest(sample, now)
-            expire(now)
-            hooks = step_flyover(now)
-            scope = c.get('scope_nm', 20)
-            live = [t for t in tracks.values() if now - t['last'] <= 30 and t['dist'] <= scope * 1.15]
-            live.sort(key=lambda t: t['dist'])
-            ok = sample is not None or (snapshot['ok'] and now - snapshot['t'] < 45)
-            if sample is not None or not ok:
-                snapshot = {'t': now if sample is not None else snapshot['t'], 'ok': ok, 'err': err, 'feed': feed['name'],
-                            'scope_nm': scope, 'map_nm': c.get('map_nm', 12), 'home_elev_ft': c.get('home_elev_ft', 0), 'ac': [describe(t) for t in live],
-                            'flyover': dict(flyover) if flyover else None, 'runway_dir': paths._flow['dir'],
-                            'marks': [{'id': m['id'], 'x': round(to_xy(m['lat'], m['lon'])[0], 2), 'y': round(to_xy(m['lat'], m['lon'])[1], 2)}
-                                      for m in c.get('airports', [])], **map_notes(c)}
-            elif flyover is None and snapshot.get('flyover'):
-                snapshot = {**snapshot, 'flyover': None}
-            close = bool(flyover) or any(t['dist'] < 8 for t in live)
-        if err:
-            log(err)
-        # Heartbeat for Home Assistant's dead-man alert ('Alert: flight display'): sent every few minutes, and only
-        # while the data is fresh, so both "the collector died" and "the feed went away" show up as silence.
-        if (WEBHOOK or NOTIFY) and sample is not None and now - _beat['t'] > 300:
-            _beat['t'] = now
-            hooks = hooks + [{'event': 'beat', 'aircraft': len(live)}]
-        if hooks:
-            threading.Thread(target=send_webhooks, args=(hooks,), daemon=True).start()
+        close = False
+        try:
+            hooks = []
+            with lock:
+                if sample is not None:
+                    ingest(sample, now)
+                expire(now)
+                hooks = step_flyover(now)
+                scope = c.get('scope_nm', 20)
+                live = [t for t in tracks.values() if now - t['last'] <= 30 and t['dist'] <= scope * 1.15]
+                live.sort(key=lambda t: t['dist'])
+                ok = sample is not None or (snapshot['ok'] and now - snapshot['t'] < 45)
+                if sample is not None or not ok:
+                    snapshot = {'t': now if sample is not None else snapshot['t'], 'ok': ok, 'err': err, 'feed': feed['name'],
+                                'scope_nm': scope, 'map_nm': c.get('map_nm', 12), 'units': c.get('units', 'imperial'), 'home_elev_ft': c.get('home_elev_ft', 0), 'ac': [describe(t) for t in live],
+                                'flyover': dict(flyover) if flyover else None, 'runway_dir': paths._flow['dir'],
+                                'marks': [{'id': m['id'], 'x': round(to_xy(m['lat'], m['lon'])[0], 2), 'y': round(to_xy(m['lat'], m['lon'])[1], 2)}
+                                          for m in c.get('airports', [])], **map_notes(c)}
+                elif flyover is None and snapshot.get('flyover'):
+                    snapshot = {**snapshot, 'flyover': None}
+                close = bool(flyover) or any(t['dist'] < 8 for t in live)
+            if err:
+                log(err)
+            # Heartbeat for Home Assistant's dead-man alert ('Alert: flight display'): sent every few minutes, and only
+            # while the data is fresh, so both "the collector died" and "the feed went away" show up as silence.
+            if (WEBHOOK or NOTIFY) and sample is not None and now - _beat['t'] > 300:
+                _beat['t'] = now
+                hooks = hooks + [{'event': 'beat', 'aircraft': len(live)}]
+            if hooks:
+                threading.Thread(target=send_webhooks, args=(hooks,), daemon=True).start()
+        except Exception as e:           # never let one bad poll end the polling: the sensors would freeze
+            log_error('poll failed', e)
+            backoff = 5
         stop.wait(backoff or (c.get('poll_close_s', 4) if close else c.get('poll_s', 8)))
 
 
@@ -1052,12 +1108,20 @@ def history_loop():
                 with open(os.path.join(DATA, '.effective-config.json'), 'w') as f:
                     json.dump(cfg(), f)
                 env = {**os.environ, 'FW_HOME_LAT': repr(HOME[0]), 'FW_HOME_LON': repr(HOME[1])}
-                r = subprocess.run([sys.executable, os.path.join(APP, 'history.py'), DATA, DATA, '--config', os.path.join(DATA, '.effective-config.json')],
-                                   capture_output=True, text=True, timeout=900, env=env)
-                log('time-lapse data:', (r.stdout.strip() or r.stderr.strip() or 'no output')[-200:])
+                p = _proc['p'] = subprocess.Popen([sys.executable, os.path.join(APP, 'history.py'), DATA, DATA, '--config', os.path.join(DATA, '.effective-config.json')],
+                                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+                try:
+                    so, se = p.communicate(timeout=900)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    so, se = p.communicate()
+                finally:
+                    _proc['p'] = None
+                log('time-lapse data:', (so.strip() or se.strip() or 'no output')[-200:])
             except Exception as e:
                 log('time-lapse data failed:', str(e)[:120])
-            stop.wait(3600)
+            # nothing recorded yet (a new install): try again in 10 minutes rather than an hour
+            stop.wait(3600 if os.path.isfile(out) else 600)
         stop.wait(300)
 
 
@@ -1071,7 +1135,7 @@ def demo(which):
                 'shape': shape_of(typ, kind)[0], 'size': shape_of(typ, kind)[1],
                 'airline': airline, 'flight': flight, 'code': None, 'route': route, 'route_rejected': None,
                 'route_src': 'demo' if route else None, 'route_pending': False,
-                'eta_min': {'ICE665': 6, 'ASA1660': 31, 'SKW3471': 95}.get(cs), 'score': round(elevation(d, alt) + (0 if alt > 3000 or d < 5 else -20), 1), 'x': x, 'y': y, 'vx': vx, 'vy': vy,
+                'eta_min': {'DAL179': 6, 'ASA1660': 31, 'SKW3471': 95}.get(cs), 'score': round(elevation(d, alt) + (0 if alt > 3000 or d < 5 else -20), 1), 'x': x, 'y': y, 'vx': vx, 'vy': vy,
                 'alt': alt, 'vs': vs, 'gs': gs, 'trk': trk, 'dist': round(d, 2), 'brg': round(brg), 'look': compass(brg),
                 'elev': round(elevation(d, alt), 1),
                 'trail': [[x - vx * k * 8 / 3600, y - vy * k * 8 / 3600] for k in range(6, 0, -1)], 'ahead': None}
@@ -1079,7 +1143,7 @@ def demo(which):
     def rt(o, oc, d, dc):
         return {'o': {'iata': o, 'city': oc}, 'd': {'iata': d, 'city': dc}}
     fleet = [
-        ac(1, 'ICE665', 'Icelandair 665', 'Icelandair', 'A21N', 'A321neo', 'large', -1.4, 1.3, 4200, -900, 178, 95, rt('KEF', 'Reykjavik', 'PDX', 'Portland')),
+        ac(1, 'DAL179', 'Delta 179', 'Delta', 'A339', 'A330-900', 'large', -1.9, 2.2, 4200, -900, 178, 95, rt('AMS', 'Amsterdam', 'PDX', 'Portland')),
         ac(2, 'ASA1660', 'Alaska 1660', 'Alaska', 'B738', '737-800', 'large', 9.5, 12.0, 28300, -2300, 454, 5, rt('DFW', 'Dallas-Fort Worth', 'SEA', 'Seattle')),
         ac(3, 'N18AC', 'N18AC', None, 'C172', 'Cessna 172', 'light', -9.8, 4.6, 2500, 0, 94, 250, None),
         ac(4, 'SKW3471', 'SkyWest 3471', 'SkyWest', 'E75L', 'E175', 'large', -14.0, -8.0, 17200, 1800, 310, 200, rt('PDX', 'Portland', 'SFO', 'San Francisco')),
@@ -1087,14 +1151,14 @@ def demo(which):
     ]
     c = cfg()
     marks = [{'id': m['id'], 'x': round(to_xy(m['lat'], m['lon'])[0], 2), 'y': round(to_xy(m['lat'], m['lon'])[1], 2)} for m in c.get('airports', [])]
-    base = {'t': time.time(), 'ok': True, 'err': None, 'scope_nm': c.get('scope_nm', 20), 'map_nm': c.get('map_nm', 12), 'home_elev_ft': c.get('home_elev_ft', 0),
+    base = {'t': time.time(), 'ok': True, 'err': None, 'scope_nm': c.get('scope_nm', 20), 'map_nm': c.get('map_nm', 12), 'units': c.get('units', 'imperial'), 'home_elev_ft': c.get('home_elev_ft', 0),
             'marks': marks, 'flyover': None, 'demo': which, **map_notes(c)}
     if which == 'quiet':
         return {**base, 'ac': []}
     if which == 'offline':
         return {**base, 'ok': False, 'err': 'adsb.fi: demo outage', 'ac': []}
     if which == 'flyover':
-        return {**base, 'ac': fleet, 'flyover': {'id': 'demo1', 'reason': 'low', 'since': time.time() - 12, 'cs': 'ICE665'}}
+        return {**base, 'ac': fleet, 'flyover': {'id': 'demo1', 'reason': 'low', 'since': time.time() - 12, 'cs': 'DAL179'}}
     if which == 'flyover-noroute':
         fleet[4].update(x=0.6, y=-0.5, dist=0.78, look='SE', op='Life Flight Network')
         return {**base, 'ac': fleet, 'flyover': {'id': 'demo5', 'reason': 'low', 'since': time.time() - 12, 'cs': 'N417LF'}}
@@ -1155,6 +1219,8 @@ def respond(method, path, query):
     if path == '/healthz':
         with lock:
             age, ok = time.time() - snapshot['t'], snapshot['ok']
+        if not _writable['ok']:
+            return 503, ('cannot write to the data folder %s: check its owner\n' % DATA).encode(), 'text/plain'
         return (200 if ok and age < 90 else 503), ('ok age=%.0f\n' % age).encode(), 'text/plain'
     rel = 'index.html' if path in ('/', '') else path.lstrip('/')
     root = DATA if rel in DATA_FILES else os.path.join(APP, 'www')
@@ -1179,7 +1245,6 @@ class H(BaseHTTPRequestHandler):
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(body)))
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         if self.command != 'HEAD':
             self.wfile.write(body)
@@ -1198,34 +1263,71 @@ class H(BaseHTTPRequestHandler):
 def start(build_area=None):
     """Start the collector threads. build_area: a callable run once in the background when DATA/area.json is missing
     (area.py: the map and the place / airport lists, from OpenStreetMap)."""
-    global STOP
+    global STOP, flyover, snapshot
+    if _threads:                         # start() without stop() (neither host does it, but it is cheap to be safe)
+        stop()
     STOP = threading.Event()
+    with lock:                           # what a previous run left behind (a reload keeps this module and its state)
+        flyover = None
+        snapshot = {'t': 0, 'ok': False, 'err': 'starting', 'ac': []}
+        lookup_q.clear()
+        fa_q.clear()
+        fa_used.pop('broken', None)
     os.makedirs(DATA, exist_ok=True)
+    try:                                 # everything worth keeping goes here: say so loudly if it cannot
+        probe = os.path.join(DATA, '.write-test')
+        with open(probe, 'w') as f:
+            f.write('ok')
+        os.remove(probe)
+        _writable['ok'] = True
+    except OSError as e:
+        _writable['ok'] = False
+        log('CANNOT WRITE TO THE DATA FOLDER %s (%s): nothing will be recorded. In Docker: make ./data owned by '
+            'FW_UID:FW_GID (1000:1000 unless set), e.g. sudo chown 1000:1000 data' % (DATA, e))
     cfg()
     load_cache()
     try:
         with open(os.path.join(DATA, 'aeroapi.json')) as fh:
             fa_used.update(json.load(fh))
-    except Exception:
+    except FileNotFoundError:
         pass
+    except Exception as e:               # unreadable: the month's count is unknown, so spend nothing until it is fixed
+        fa_used['broken'] = True
+        log('aeroapi counter (aeroapi.json) unreadable, so no FlightAware lookups: fix or delete it, then reload:', e)
     log('flightwall %s, query point %.1f,%.1f, %s, aeroapi %s' % (
         VERSION, QUERY[0], QUERY[1], 'Home Assistant events' if NOTIFY else ('webhook set' if WEBHOOK else 'no webhook'),
         'set' if AERO_KEY else 'not set'))
+    def spawn(target, *args, wait=True):
+        th = threading.Thread(target=target, args=args, daemon=True, name='flightwall-' + getattr(target, '__name__', 'job'))
+        if wait:
+            _threads.append(th)
+        th.start()
     if build_area and not os.path.isfile(os.path.join(DATA, 'area.json')):
-        threading.Thread(target=build_area, daemon=True).start()
+        spawn(build_area, wait=False)    # (may sit minutes in an Overpass download; once stopped it writes nothing)
     if not _paths['ready']:
-        threading.Thread(target=load_tracks, daemon=True).start()
-    threading.Thread(target=history_loop, daemon=True).start()
-    threading.Thread(target=fa_worker, daemon=True).start()
+        spawn(load_tracks)
+    spawn(history_loop)
+    spawn(fa_worker)
     # a restart forgets any takeover that was in progress: say it is over so a tablet is not left on the page
     threading.Thread(target=send_webhooks, args=([{'event': 'end', 'id': None, 'flight': None, 'why': 'collector start'}],), daemon=True).start()
-    threading.Thread(target=lookup_worker, daemon=True).start()
-    threading.Thread(target=poll_loop, daemon=True).start()
+    spawn(lookup_worker)
+    spawn(poll_loop)
 
 
-def stop():
-    """Ask every loop to finish (each notices within a few seconds) and save what is worth keeping."""
+def stop(wait=15.0):
+    """Stop every loop and WAIT for them (up to `wait` seconds), so that a reload never has two sets of workers
+    sharing the queues; then save what is worth keeping."""
     STOP.set()
+    p = _proc['p']
+    if p and p.poll() is None:
+        p.terminate()
+    deadline = time.time() + wait
+    for th in _threads:
+        th.join(max(0.0, deadline - time.time()))
+    left = [th.name for th in _threads if th.is_alive()]
+    if left:
+        log('still finishing after %.0f s: %s' % (wait, ', '.join(left)))
+    _threads.clear()
     try:
         save_cache()
     except Exception as e:
@@ -1236,7 +1338,11 @@ if __name__ == '__main__':
     import sys
     sys.path.insert(0, APP)
     import area
-    configure((float(os.environ['FW_HOME_LAT']), float(os.environ['FW_HOME_LON'])), os.environ.get('FW_DATA', '/data'),
+    try:
+        home = (float(os.environ['FW_HOME_LAT']), float(os.environ['FW_HOME_LON']))
+    except (KeyError, ValueError):
+        sys.exit('Set FW_HOME_LAT and FW_HOME_LON (your home, in decimal degrees) in .env')
+    configure(home, os.environ.get('FW_DATA', '/data'),
               aero_key=os.environ.get('FW_AEROAPI_KEY', ''), webhook=os.environ.get('FW_WEBHOOK_URL', ''),
               config=os.environ.get('FW_CONFIG') or None)
     start(build_area=lambda: area.build(HOME, DATA, log=log))

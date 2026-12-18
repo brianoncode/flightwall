@@ -55,7 +55,7 @@ else:                                                          # by hand on a fr
 
 
 def xy(lat, lon):
-    return (lon - LON0) * 60 * COS, (lat - LAT0) * 60
+    return ((lon - LON0 + 180.0) % 360.0 - 180.0) * 60 * COS, (lat - LAT0) * 60
 
 
 def wrap(d):
@@ -87,7 +87,8 @@ for name in sorted(n for n in os.listdir(a.data_dir) if n.startswith('passes-') 
                 seen.setdefault(p['cs'], []).append((p['t'], p.get('type') or '', p.get('kind') or ''))
 
 airports = {ap_['id']: (*xy(ap_['lat'], ap_['lon']), ap_.get('runway_deg')) for ap_ in cfg.get('airports', [])}
-main = next((v for v in airports.values() if v[2] is not None), None)
+main_id = next((k for k, v in airports.items() if v[2] is not None), None)
+main = airports[main_id] if main_id else None
 second = [v for k, v in airports.items() if v[2] is None]      # the other fields: local traffic
 
 KINDS = {'large': 0, 'small': 1, 'light': 1, 'heli': 2, 'military': 3, 'other': 3, '': 3}     # airliner-size / small / helicopter / other
@@ -213,7 +214,7 @@ if not a.no_weather and main and tracks:
 sx, sy = SHIFT or (0.0, 0.0)
 R = a.radius if SHIFT else 22
 meta = {
-    'generated': round(now), 'radius_nm': R, 'home': (not SHIFT) or a.marker, 'shared': bool(a.shared or SHIFT), 'where': a.where, 'runway_deg': main[2] if main else None,
+    'generated': round(now), 'radius_nm': R, 'home': (not SHIFT) or a.marker, 'shared': bool(a.shared or SHIFT), 'where': a.where, 'runway_deg': main[2] if main else None, 'main_airport': main_id, 'units': cfg.get('units', 'imperial'),
     'tracks': tracks, 'flow': changes, 'wx': wx,
     'airports': [{'id': k, 'x': round((v[0] - sx) * KX, 2), 'y': round(v[1] - sy, 2)} for k, v in airports.items() if math.hypot(v[0] - sx, v[1] - sy) <= R],
     'places': [{'name': p['name'], 'x': round((xy(p['lat'], p['lon'])[0] - sx) * KX, 2), 'y': round(xy(p['lat'], p['lon'])[1] - sy, 2), 'big': bool(p.get('big'))}

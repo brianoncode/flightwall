@@ -1,6 +1,6 @@
 {
   "_comment": "Optional. Anything here overrides defaults.json and the places / airports found on OpenStreetMap (area.json in the data folder). Keep only the keys you change. See docs/configuration.md.",
-  "home_elev_ft": 550,
+  "home_elev_ft": 200,
   "flyover": { "lead_s": 40 },
   "landmarks": [
     { "name": "Mt Hood", "lat": 45.3736, "lon": -121.6960 },

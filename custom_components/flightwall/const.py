@@ -3,6 +3,7 @@
 DOMAIN = "flightwall"
 CONF_AEROAPI_KEY = "aeroapi_key"
 CONF_TOKEN = "token"
+CONF_NEW_LINK = "new_page_link"
 SIGNAL_UPDATE = "flightwall_update"
 EVENT_FLYOVER_START = "flightwall_flyover_start"
 EVENT_FLYOVER_END = "flightwall_flyover_end"

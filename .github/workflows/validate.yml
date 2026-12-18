@@ -1,0 +1,51 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  checks:
+    name: Syntax and versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Python compiles
+        run: python -m compileall -q custom_components tools
+      - name: JavaScript parses
+        run: |
+          for f in custom_components/flightwall/www/*.js custom_components/flightwall/frontend/*.js; do
+            cp "$f" /tmp/check.mjs && node --check /tmp/check.mjs || exit 1
+          done
+      - name: One version everywhere
+        run: |
+          m=$(python -c "import json;print(json.load(open('custom_components/flightwall/manifest.json'))['version'])")
+          grep -q "VERSION = '$m'" custom_components/flightwall/server.py || { echo "server.py VERSION is not $m"; exit 1; }
+          grep -q "const VERSION = '$m'" custom_components/flightwall/frontend/flightwall-card.js || { echo "card VERSION is not $m"; exit 1; }

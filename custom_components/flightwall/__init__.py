@@ -15,12 +15,13 @@ import voluptuous as vol
 from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import dispatcher_send
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.unit_system import METRIC_SYSTEM
 
 from . import area, server as engine
 from .const import (
@@ -66,11 +67,12 @@ def ws_page(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     lat, lon = hass.config.latitude, hass.config.longitude
     if lat is None or lon is None or (abs(lat) < 1e-6 and abs(lon) < 1e-6):
-        raise ConfigEntryNotReady("Home location is not set in Home Assistant (Settings > System > General)")
+        raise ConfigEntryNotReady("Home location is not set in Home Assistant (under Settings > System)")
     data_dir = hass.config.path(DOMAIN)
     overrides = {}
     if hass.config.elevation:
         overrides["home_elev_ft"] = round(hass.config.elevation * 3.28084)     # Home Assistant keeps metres
+    overrides["units"] = "metric" if hass.config.units is METRIC_SYSTEM else "imperial"    # how the page shows distances
 
     def notify(p: dict) -> None:
         """Called from the collector's threads. bus.fire and dispatcher_send are both thread-safe."""
@@ -99,8 +101,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.async_add_executor_job(engine.start, build_area)
     hass.data[DOMAIN][CONF_TOKEN] = entry.data[CONF_TOKEN]
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except Exception:
+        hass.data[DOMAIN].pop(CONF_TOKEN, None)
+        await hass.async_add_executor_job(engine.stop)
+        raise
     entry.async_on_unload(entry.add_update_listener(_options_changed))
+
+    async def _on_stop(event: Event) -> None:      # Home Assistant does not unload entries when it shuts down
+        await hass.async_add_executor_job(engine.stop, 8.0)
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop))
     return True
 
 

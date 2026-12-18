@@ -55,7 +55,9 @@ triggers:
   - trigger: state
     entity_id: !input flyover
     from: "on"
-    to: "off"
+    to:
+      - "off"
+      - unavailable     # Flightwall reloaded or removed mid-flyover: put the tablet back too
     id: back
   - trigger: event
     event_type: flightwall_dismiss
