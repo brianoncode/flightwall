@@ -283,6 +283,12 @@ and the radius it picks gives away roughly how far. Don't publish copies centred
 narrow down where home is. A copy centred on your house needs `--show-home`, and shows where you live to anyone with
 the link.
 
+## Similar projects
+
+- [Flightradar24 integration](https://github.com/AlexandrErohin/home-assistant-flightradar24): sensors for the flights near you, from Flightradar24, for automations and dashboards.
+- [Airspace 3D Card](https://github.com/Eastyuk/airspace-3d-card): those flights in a 3D view of your sky. It also works with Flightwall's `sensor.flightwall_aircraft_nearby`.
+- [tar1090](https://github.com/wiedehopf/tar1090): the usual live map if you run your own ADS-B receiver. Flightwall doesn't read a receiver of its own; it uses the adsb.fi and adsb.lol feeds.
+
 ## Licence
 
 MIT. The typeface is [Barlow Condensed](https://github.com/jpt/barlow) under the SIL Open Font License
