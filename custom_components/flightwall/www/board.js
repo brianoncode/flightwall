@@ -37,8 +37,14 @@ const city = (s) => CITY[up(s)] || up(s);
 const dirWord = (brg) => DIRS[Math.floor(((brg + 22.5) % 360) / 45)];
 const altColor = (a) => (a.kind === 'military' ? '#ff6b6b' : a.alt < 10000 ? '#ffcf5a' : a.alt < 25000 ? '#7ee0a2' : '#7cc0ff');
 const howHigh = (el) => (el >= 78 ? 'straight up' : el >= 55 ? 'nearly overhead' : el >= 30 ? 'halfway up the sky' : el >= 12 ? 'low over the trees' : 'low on the horizon');
-const ftText = (a) => (Math.round(a.alt / 100) * 100).toLocaleString('en-US') + ' ft' + (a.vs > 400 ? ' ↑' : a.vs < -400 ? ' ↓' : '');
-const miText = (nm) => { const m = nm * MI; return (m < 9.5 ? String(Math.round(m * 2) / 2) : String(Math.round(m))) + ' mi'; };
+// Units: imperial, or metric when the server says so (Home Assistant's unit system, or "units" in config.json)
+let METRIC = false;
+const altNum = (alt) => (METRIC ? Math.round(alt * 0.3048 / 50) * 50 : Math.round(alt / 100) * 100).toLocaleString('en-US');
+const ALT_U = () => (METRIC ? ' m' : ' ft');
+const DIST = () => (METRIC ? 1.852 : MI);               // display units per nautical mile
+const DIST_U = () => (METRIC ? 'km' : 'mi');
+const ftText = (a) => altNum(a.alt) + ALT_U() + (a.vs > 400 ? ' ↑' : a.vs < -400 ? ' ↓' : '');
+const miText = (nm) => { const m = nm * DIST(); return (m < 9.5 ? String(Math.round(m * 2) / 2) : String(Math.round(m))) + ' ' + DIST_U(); };
 const etaText = (m) => { if (m < 60) return Math.max(1, m) + ' min'; const r = Math.round(m / 5) * 5; return Math.floor(r / 60) + ' h ' + String(r % 60).padStart(2, '0') + ' min'; };
 const kindWord = (a) => (a.kind === 'heli' ? 'Helicopter' : a.kind === 'military' ? 'Military' : a.kind === 'light' ? 'Local flight' : 'Private flight');
 
@@ -122,7 +128,7 @@ export class FlightBoard {
     this.root = host.firstElementChild; this.stage = this.root.firstElementChild;
     this.dome = this.stage.querySelector('.dome'); this.stat = this.dome.querySelector('.stat'); this.panel = this.dome.querySelector('.panel');
     const $ = (q) => this.dome.querySelector(q); this.el = { acs: $('.acs'), trail: $('.trail'), past: $('.past'), ahead: $('.ahead'), spot: $('.spot'), grad: $('#fbspot'), clock: $('.clock'), info: $('.info'), pager: $('.pager') };
-    if (this.quiet === 'map') fetch(this.api + '/basemap.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((b) => { this.base = b; this.draw(); }).catch(() => {});
+    if (this.quiet === 'map') this._loadBase();
     this.flap = this.stage.querySelector('.flap');
     this._fit = () => { const w = this.root.clientWidth, h = this.root.clientHeight, s = Math.min(w / 1600, h / 1000); this.scale = s; this._place(); };
     addEventListener('resize', this._fit); this._fit();
@@ -149,8 +155,9 @@ export class FlightBoard {
     clearTimeout(this._pollT);
     if (document.hidden) return;
     try {
-      const r = await fetch(this.api + '/api/state' + (this.demo ? '?demo=' + encodeURIComponent(this.demo) : ''), { cache: 'no-store' });
+      const r = await fetch(this.api + '/api/state' + (this.demo ? '?demo=' + encodeURIComponent(this.demo) : ''), { cache: 'no-store', signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined });
       this.state = await r.json(); this.got = performance.now(); this.failed = 0;
+      if ((this.state.units === 'metric') !== METRIC) { METRIC = this.state.units === 'metric'; this.statKey = null; }
       // The server has a newer page than the one running here (the wall tablet's browser serves cached copies whatever
       // the headers say): load it under a new address, which no cache has.
       const q = new URLSearchParams(location.search), b = this.state.build;
@@ -171,7 +178,8 @@ export class FlightBoard {
   draw() {
     const s = this.state;
     const stale = !s || this.failed >= 3 || s.ok === false || (performance.now() - this.got) / 1000 + (s.age || 0) > 60;
-    const fly = s && s.flyover && this.forceTier !== 'scope' ? s.ac.find((a) => a.id === s.flyover.id) : null;
+    const fly = s && !stale && s.flyover && this.forceTier !== 'scope' ?   // (never hold a takeover on old data)
+      s.ac.find((a) => a.id === s.flyover.id) : null;
     const tier = fly ? 'flap' : 'dome';
     if (fly) this.drawFlap(fly, tier !== this.tier); else this.drawDome(s, stale);
     if (tier !== this.tier) { this.dome.classList.toggle('on', tier === 'dome'); this.flap.classList.toggle('on', tier === 'flap'); this.tier = tier; if (tier === 'dome') this.flapKey = null; }
@@ -189,6 +197,11 @@ export class FlightBoard {
   // how far out the view reaches (nm): the map is zoomed in (config map_nm, or ?zoom=), the dome takes everything in range
   _scope() { const s = this.state || {}; return this.quiet === 'map' ? this.zoom || s.map_nm || 12 : s.scope_nm || 20; }
   _now(a) { const dt = Math.min(20, (this.state.age || 0) + (performance.now() - this.got) / 1000) / 3600; return [a.x + a.vx * dt, a.y + a.vy * dt]; }
+  _loadBase(wait = 30000) {          // the map; on a new install it is still being built, so keep asking until it is there
+    fetch(this.api + '/basemap.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((b) => {
+      if (b) { this.base = b; this.statKey = null; this.draw(); } else setTimeout(() => this._loadBase(Math.min(wait * 2, 300000)), wait);
+    });
+  }
   _clock() { const d = new Date(); let h = d.getHours() % 12; if (h === 0) h = 12; return h + ':' + String(d.getMinutes()).padStart(2, '0'); }
 
   _skyStatic() {
@@ -204,12 +217,14 @@ export class FlightBoard {
 
   _mapStatic() {
     const s = this.state || {}, k = R / this._scope(), b = this.base, halo = 'paint-order="stroke" stroke="#0a1626" stroke-width="6" stroke-linejoin="round"';
-    const ring = (mi) => { const r = mi / MI * k; return r > R ? '' : `<circle cx="${CX}" cy="${CY}" r="${r.toFixed(1)}" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2" stroke-dasharray="6 12"/><text x="${(CX - r * 0.7071 - 6).toFixed(0)}" y="${(CY - r * 0.7071 - 4).toFixed(0)}" text-anchor="end" font-family="BC" font-weight="500" font-size="24" fill="#8fa3c2" fill-opacity=".7" ${halo}>${mi} mi</text>`; };
+    const ring = (mi) => { const r = mi / DIST() * k; return r > R ? '' : `<circle cx="${CX}" cy="${CY}" r="${r.toFixed(1)}" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2" stroke-dasharray="6 12"/><text x="${(CX - r * 0.7071 - 6).toFixed(0)}" y="${(CY - r * 0.7071 - 4).toFixed(0)}" text-anchor="end" font-family="BC" font-weight="500" font-size="24" fill="#8fa3c2" fill-opacity=".7" ${halo}>${mi} ${DIST_U()}</text>`; };
     const geo = b ? `<g transform="translate(${CX} ${CY}) scale(${(k / 100).toFixed(5)})" fill="none" stroke-linecap="round" stroke-linejoin="round">
         <path d="${b.water}" fill="#1f5a94" fill-rule="evenodd"/><path d="${b.rivers}" stroke="#1f5a94" stroke-opacity=".6" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
         <path d="${b.motorways}" stroke="#ffcf8a" stroke-opacity=".3" stroke-width="2.2" vector-effect="non-scaling-stroke"/>
         <path d="${b.runways}" stroke="#fff" stroke-width="4.5" stroke-linecap="butt" vector-effect="non-scaling-stroke"/></g>` : '';
-    const places = (s.places || []).filter((p) => Math.hypot(p.x, p.y) < this._scope() * 0.85).map((p) => `<text x="${(CX + p.x * k).toFixed(0)}" y="${(CY - p.y * k + 9).toFixed(0)}" text-anchor="${p.anchor || 'middle'}" font-family="BC" font-weight="600" font-size="${p.big ? 32 : 25}" letter-spacing="3" fill="#cfdbee" fill-opacity="${p.big ? 0.7 : 0.48}" ${halo}>${esc(up(p.name))}</text>`).join('');
+    // a town label sits under the town, but drops lower when an airport's code would sit on it (Vancouver and VUO)
+    const clash = (p) => (s.marks || []).some((m) => Math.abs(m.y - p.y) * k < 36 && (m.x - p.x) * k > -40 && (m.x - p.x) * k < 140);
+    const places = (s.places || []).filter((p) => Math.hypot(p.x, p.y) < this._scope() * 0.85).map((p) => `<text x="${(CX + p.x * k).toFixed(0)}" y="${(CY - p.y * k + (clash(p) ? 44 : 9)).toFixed(0)}" text-anchor="${p.anchor || 'middle'}" font-family="BC" font-weight="600" font-size="${p.big ? 32 : 25}" letter-spacing="3" fill="#cfdbee" fill-opacity="${p.big ? 0.7 : 0.48}" ${halo}>${esc(up(p.name))}</text>`).join('');
     const ports = (s.marks || []).filter((m) => Math.hypot(m.x, m.y) < this._scope() * 0.93).map((m) => `<text x="${(CX + m.x * k + 14).toFixed(0)}" y="${(CY - m.y * k - 10).toFixed(0)}" font-family="BC" font-weight="800" font-size="28" letter-spacing="2" fill="#fff" fill-opacity=".85" ${halo}>${esc(m.id)}</text>`).join('');
     const marks = (s.landmarks || []).map((m) => { const a = m.brg * Math.PI / 180, sx = Math.sin(a), cy = -Math.cos(a), right = sx >= 0;
       return `<path d="M${(CX + sx * (R - 3)).toFixed(0)} ${(CY + cy * (R - 3)).toFixed(0)} l${(-sx * 20 - cy * 9).toFixed(1)} ${(-cy * 20 + sx * 9).toFixed(1)} l${(cy * 18).toFixed(1)} ${(-sx * 18).toFixed(1)} Z" fill="#9fb6d6"/>
@@ -218,7 +233,7 @@ export class FlightBoard {
       <radialGradient id="fbvig"><stop offset=".72" stop-color="#04060a" stop-opacity="0"/><stop offset="1" stop-color="#04060a" stop-opacity=".5"/></radialGradient>
       <clipPath id="fbclip"><circle cx="${CX}" cy="${CY}" r="${R}"/></clipPath></defs>
       <circle cx="${CX}" cy="${CY}" r="${R}" fill="url(#fbland)"/>
-      <g clip-path="url(#fbclip)">${geo}<circle cx="${CX}" cy="${CY}" r="${R}" fill="url(#fbvig)"/>${ring(5)}${ring(10)}${ring(20)}${places}${ports}</g>
+      <g clip-path="url(#fbclip)">${geo}<circle cx="${CX}" cy="${CY}" r="${R}" fill="url(#fbvig)"/>${(METRIC ? [5, 15, 30] : [5, 10, 20]).map(ring).join('')}${places}${ports}</g>
       <circle cx="${CX}" cy="${CY}" r="${R}" fill="none" stroke="#6f93c4" stroke-width="5"/>${marks}
       <g font-family="BC" font-weight="800" font-size="50" fill="#9fb6d6" text-anchor="middle" ${halo}><text x="${CX}" y="${CY - R + 62}">N</text><text x="${CX + R - 40}" y="${CY + 17}">E</text><text x="${CX}" y="${CY + R - 28}">S</text><text x="${CX - R + 40}" y="${CY + 17}">W</text></g>
       <circle cx="${CX}" cy="${CY}" r="13" fill="#0a1626"/><path d="M${CX - 13} ${CY + 10} V${CY - 3} L${CX} ${CY - 15} L${CX + 13} ${CY - 3} V${CY + 10} Z" fill="#fff"/>`;
@@ -274,7 +289,7 @@ export class FlightBoard {
 
   _info(s, stale, a, scope) {
     if (stale) { this.el.info.innerHTML = `<div class="p quiet">No data<small>waiting for the aircraft feed</small></div>`; return; }
-    if (!a) { this.el.info.innerHTML = `<div class="p quiet">Quiet skies<small>nothing within ${Math.round(scope * MI)} miles</small></div>`; return; }
+    if (!a) { this.el.info.innerHTML = `<div class="p quiet">Quiet skies<small>nothing within ${Math.round(scope * DIST())} ${METRIC ? 'kilometres' : 'miles'}</small></div>`; return; }
     const el = a.elev;
     const route = a.route ? `${esc(up(a.route.o.iata).slice(0, 4))}<em>→</em>${esc(up(a.route.d.iata).slice(0, 4))}` : esc(up(a.code || a.cs).slice(0, 8));
     const sub = a.route ? `${esc(city(a.route.o.city))} to ${esc(city(a.route.d.city))}` : a.airline ? '' : esc(a.op || kindWord(a));   // an airliner without a trustworthy route just shows its flight number
@@ -380,7 +395,7 @@ export class FlightBoard {
       if (a.airline) { lbl('a', 'FROM'); lbl('b', 'TO'); this._tiles('from', a.route_pending ? '' : 'UNKNOWN', flip); this._tiles('to', a.route_pending ? '' : 'UNKNOWN', flip); }
       else { lbl('a', 'OPERATOR'); lbl('b', 'KIND'); this._tiles('from', up(a.op || 'PRIVATE'), flip); this._tiles('to', up(kindWord(a)), flip); }
     }
-    this._tiles('alt', (Math.round(a.alt / 100) * 100).toLocaleString('en-US') + ' FT', flip);
+    this._tiles('alt', altNum(a.alt) + ALT_U().toUpperCase(), flip);
     this._tiles('dist', up(miText(a.dist)), flip);
     this._tiles('look', el >= 75 ? 'OVERHEAD' : up(dirWord(a.brg)), flip);
     // time to landing (FlightAware's estimate, or worked out from distance and speed); blank when there is no route

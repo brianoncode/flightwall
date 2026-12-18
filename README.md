@@ -12,7 +12,8 @@ screen turns into a split-flap departures board: the flight, where it's going, h
   <img src="docs/img/dome.jpg" alt="Sky dome" width="49%">
 </p>
 
-*Pictures: real traffic and canned demo data, around downtown Portland. Yours is drawn around your own home.*
+*Pictures: the built-in demo data (`?demo=scope`, `?demo=flyover`), around downtown Portland: a Delta A330 from
+Amsterdam on its way in to PDX. Yours is drawn around your own home, with live traffic.*
 
 ## What it does
 
@@ -44,15 +45,15 @@ landing, the training circuits round the small fields, the helicopter routes, an
 
 ![Long exposure: 19 days at once](docs/img/timelapse-long-exposure.jpg)
 
-- **Replay:** every flight on the map minute by minute, at 5 minutes to 4 hours a second, with the runway in use and
-  (in the US) the wind and cloud from the nearest airport's weather reports.
+- **Replay:** every flight on the map minute by minute, at 5 minutes to 4 hours a second, with the runway direction in
+  use at the main airport (the area's biggest with a long runway) and, in the US, its wind and cloud.
 - **Typical day:** all the days laid over one another on a 24-hour clock, so you see what a normal 2 pm looks like.
 - **Long exposure:** everything at once.
 
 Colour it by activity (landing, taking off, local flying, passing through), runway direction, aircraft type or
 altitude; click a legend entry to hide it; zoom closer in; open the numbers by day.
 
-![Typical day: 19 days overlaid at 14:08](docs/img/timelapse-typical-day.jpg)
+![Typical day: 19 days overlaid at 14:06](docs/img/timelapse-typical-day.jpg)
 
 To open it, add a view with the card in time-lapse mode (a **Panel** view fills the screen):
 
@@ -61,8 +62,9 @@ type: custom:flightwall-card
 page: history
 ```
 
-Without Home Assistant it's at `/history.html`. There's nothing to show until it has recorded for a day.
-To put a copy on the web, see `make-share.py` under [Tools](#tools).
+Without Home Assistant it's at `/history.html`. The first version appears about an hour after the first flights are
+recorded; after that it's rebuilt each night, so today's flights show up tomorrow. To put a copy on the web, see
+`make-share.py` under [Tools](#tools).
 
 *Pictures: a shared copy of real recordings, centred on a public stand-in for home (St. Vincent hospital,
 Portland), which is what `make-share.py --center … --marker` makes.*
@@ -72,19 +74,22 @@ Portland), which is what `make-share.py --center … --marker` makes.*
 Flightwall is a custom integration, from this repository.
 
 - **Home Assistant 2026.11 and later:** Settings → Marketplace → Add from link → paste
-  `https://github.com/mthole/flightwall` → install **Flightwall**. Restart Home Assistant.
-- **HACS:** HACS → ⋮ → Custom repositories → add `https://github.com/mthole/flightwall` as an **Integration** →
-  install **Flightwall**. Restart Home Assistant.
-- **By hand:** copy `custom_components/flightwall` into your config folder's `custom_components/`. Restart.
+  `https://github.com/mthole/flightwall` (the first time, you're asked to connect GitHub) → install **Flightwall**.
+- **Older versions, with HACS:** HACS → ⋮ → Custom repositories → add `https://github.com/mthole/flightwall` as an
+  **Integration** → install **Flightwall** → restart Home Assistant.
+- **By hand:** copy `custom_components/flightwall` into your config folder's `custom_components/`, then restart.
 
-Then go to Settings → Devices & services → Add integration → **Flightwall**. It uses your home location
-(Settings → System → General). Leave the FlightAware key empty unless you have one (see [Routes](#routes)).
+If setup doesn't open by itself, go to Settings → Devices & services → Add integration → **Flightwall**. It uses
+your home location and elevation from Home Assistant (set under Settings → System). Leave the FlightAware key empty
+unless you have one (see [Routes](#routes)). Updates ask for a restart.
 
-Within a minute it is tracking aircraft. The map arrives a minute or so later, once OpenStreetMap has answered.
+Within a minute it is tracking aircraft. The map arrives a minute or so later, once OpenStreetMap has answered. If
+a dashboard was already open, reload it once so it knows the new card.
 
 ### The card
 
-The card comes with the integration, so there is no dashboard resource to add:
+The card comes with the integration, so there is no dashboard resource to add (reload any dashboard that was open
+when you installed it):
 
 ```yaml
 type: custom:flightwall-card
@@ -95,13 +100,15 @@ It works best as the only card in a **Panel** view, where it fills the screen. I
 | Option | Default | |
 |---|---|---|
 | `view` | `map` | Between flyovers: `map`, `dome` (the sky from below: centre is straight up, the rim is the horizon), or `scope` (the map, and never take over the card). |
-| `zoom` | `12` | Map radius in nautical miles. |
+| `zoom` | `map_nm` (12) | Map radius in nautical miles. Not used by `dome`. |
 | `kiosk` | off; on in Kiosk Satellite | On a wall tablet: a tap fires `flightwall_dismiss` (the blueprint sends the tablet back) instead of stepping to the next aircraft. |
-| `aspect_ratio` | `16/10` | Outside a panel view. |
+| `aspect_ratio` | `16/10` | Outside panel and sections views, which size the card themselves. |
 | `page` | | `history` for the time-lapse page. |
 
 The card loads the page through Home Assistant at a secret address that only signed-in users are given. So it works
-anywhere your dashboard works (https, Nabu Casa, a VPN), and nobody without the address can open it.
+anywhere your dashboard works (https, Nabu Casa, a VPN), and nobody without the address can open it. Distances and
+heights follow Home Assistant's unit system (miles and feet, or kilometres and metres). If the address ever gets out,
+**Make a new page link** in the integration's options replaces it; the cards pick up the new one by themselves.
 
 ### Flip a wall tablet to the board
 
@@ -112,22 +119,29 @@ on its own (ours also turns the screen off again if nobody's in the room), and a
 to open anything, and the board only takes over for aircraft you could actually see, about one every ten minutes in
 the day near a busy airport.
 
-Import the blueprint:
+1. Make a dashboard view for the board: a **Panel** view with the card in it. Add `kiosk: true` to the card unless the
+   tablet runs Kiosk Satellite (an Android kiosk app that shows up in Home Assistant as a device; there it's on
+   already), so that a tap on the board sends the tablet back.
+2. Import the blueprint:
 
-[![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmthole%2Fflightwall%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fflightwall%2Fflyover_tablet.yaml)
+   [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmthole%2Fflightwall%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fflightwall%2Fflyover_tablet.yaml)
 
-Then give it a **Show** action and a **Go back** action for your tablet. For example, with
-Kiosk Satellite or Fully Kiosk, select the dashboard view; with
-[browser_mod](https://github.com/thomasloven/hass-browser_mod), use `browser_mod.navigate`. It only flips between the
-hours you set (07:00 to 22:00 by default). It runs in restart mode so that "back" always has the last word.
+3. Give it a **Show** action that opens that view on the tablet, and a **Go back** action that opens your usual one.
+   With Kiosk Satellite, select the view on its dashboard-view entity; with Fully Kiosk, use `fully_kiosk.load_url`
+   with the view's URL; with [browser_mod](https://github.com/thomasloven/hass-browser_mod), use
+   `browser_mod.navigate`.
+
+It only flips between the hours you set (07:00 to 22:00 by default), and runs in restart mode so that "back" always
+has the last word. If Flightwall is reloaded mid-flyover, the tablet goes back too.
 
 ### Entities and events
 
 | | |
 |---|---|
-| `binary_sensor.flightwall_flyover` | On while an aircraft is overhead. Its attributes give the flight, airline, aircraft, route, altitude, distance, which way to look and how high. |
+| `binary_sensor.flightwall_flyover` | On while an aircraft is overhead. Attributes: `flight`, `airline`, `aircraft`, `registration`, `origin`, `origin_city`, `destination`, `destination_city`, `altitude_ft`, `distance_mi`, `look` (which way), `elevation_deg` (how high), `latitude`, `longitude`, `reason`, `callsign`. |
 | `sensor.flightwall_aircraft_nearby` | How many aircraft are in range. Its `flights` attribute lists them in the same format as the [Flightradar24 integration](https://github.com/AlexandrErohin/home-assistant-flightradar24), so cards written for that, such as [Airspace 3D Card](https://github.com/Eastyuk/airspace-3d-card), can show Flightwall's aircraft: set the card's `entity` to this sensor. The list is kept out of the recorder. |
-| event `flightwall_flyover_start` / `_end` | The same moments, with the flight's details. |
+| event `flightwall_flyover_start` | A flyover begins: `id`, `flight`, `callsign`, `type`, `route`, `alt`, `dist_nm`, `look`, `reason`. If one follows straight on from another, there's a new start without an end in between. |
+| event `flightwall_flyover_end` | It's over: `id`, `flight` (the callsign) and `why`. Also sent when Flightwall starts, with `id` null, so nothing is left waiting on a flyover from before. |
 | event `flightwall_dismiss` | Someone tapped the page on a kiosk tablet. |
 
 ## Data sources
@@ -138,7 +152,7 @@ hours you set (07:00 to 22:00 by default). It runs in restart mode so that "back
 | Routes and airline names | [VRS standing data](https://github.com/vradarserver/standing-data) (CC0) and [adsbdb](https://www.adsbdb.com) | Free |
 | Exact routes on the flyover board (optional) | [FlightAware AeroAPI](https://www.flightaware.com/aeroapi/portal/) | $0.005 a lookup; the Personal tier includes $5 a month |
 | Map, towns, airports | [OpenStreetMap](https://www.openstreetmap.org/copyright) via Overpass, once | Free (ODbL; the page shows the credit) |
-| Weather on the time-lapse | Iowa State University's ASOS archive (US airports) | Free |
+| Weather on the time-lapse | Iowa State University's ASOS archive, for the main airport (US airports) | Free |
 
 ### Routes
 
@@ -154,7 +168,11 @@ at 30 lookups a day and 900 a month, which stays inside the free $5. You can cha
   away. Distances are worked out on your own machine.
 - The page and its data work in distances from home, not coordinates. In Home Assistant it is served at a random
   address that only signed-in users are given.
-- Everything it records (every pass, about 3 MB a day) stays in your config folder, under `flightwall/`.
+- Everything it records stays in your config folder, under `flightwall/`. Nothing is deleted: it's about 3 MB a day
+  (1 GB a year), and it's in your Home Assistant backups. Delete old `tracks-*.jsonl` and `passes-*.jsonl` months to
+  make room; the time-lapse uses the last 30 days.
+- Without Home Assistant, the page has no login: anyone who can reach the port sees it, so keep it on your home
+  network.
 
 ## Settings
 
@@ -170,27 +188,41 @@ For example:
 }
 ```
 
-To redraw the map after you move, delete `<config>/flightwall/area.json` and reload the integration.
+To redraw the map (for new roads, say), delete `<config>/flightwall/area.json` and reload the integration. Moving
+house is different: the recorded tracks are measured from the old home, so start a fresh `flightwall/` folder.
 
 ## Without Home Assistant
 
 The same code runs on its own in Docker and serves the page on port 8099:
 
 ```bash
-cp .env.example .env        # your home's latitude and longitude, at least
+git clone https://github.com/mthole/flightwall && cd flightwall
+cp .env.example .env        # your home's latitude and longitude, and your time zone
+mkdir -p data               # before the first start, or Docker makes it owned by root
 docker compose up -d
 ```
 
-Then open `http://<that machine>:8099`. Flyovers are POSTed to `FW_WEBHOOK_URL` with `-start`, `-end`, `-home`
+Then open `http://<that machine>:8099` (no login: keep it on your home network). Settings go in `data/config.json`;
+set `home_elev_ft` there, since there's no Home Assistant to supply it, and `"units": "metric"` if you want it.
+Add `?kiosk=1` to the address on a wall tablet so a tap sends `-home`. Flyovers are POSTed to `FW_WEBHOOK_URL` with `-start`, `-end`, `-home`
 (a tap) or `-beat` (a heartbeat every 5 minutes) added to the end. A Home Assistant webhook trigger works there too.
 `?demo=flyover` (also `scope`, `quiet`, `flyover-noroute`, `flyover-airline`, `offline`) shows canned data.
 
 ## Tools
 
-`tools/` holds what's used to tune it on recorded data. Point them at the data folder: `analyze.py` (pass
-statistics, for the flyover thresholds), `paths-backtest.py` (how good the path prediction is), and `make-share.py`
-(a static copy of the time-lapse to put on the web; `--center LAT,LON` centres it on a public point, so it doesn't
-show where you live, and `--marker` puts the home marker on that point instead).
+`tools/` (in this repository, not installed with the integration) holds what's used to tune it on recorded data.
+They need Python 3 and a copy of the data folder (`<config>/flightwall`, or `data/` in Docker):
+
+```bash
+python3 tools/analyze.py DATA                       # pass statistics, for the flyover thresholds
+python3 tools/paths-backtest.py DATA eval           # how good the path prediction is (also: fit, steady)
+FW_HOME_LAT=… FW_HOME_LON=… python3 tools/make-share.py DATA OUT --center LAT,LON --where "Pioneer Square" --marker
+```
+
+`make-share.py` makes a static copy of the time-lapse to put on the web, centred on a public place you choose
+(`--marker` draws the home marker there), so it doesn't show where you live. Don't publish copies centred on two
+different places: together they narrow down where home is. A copy centred on your house needs `--show-home`, and
+shows where you live to anyone with the link.
 
 ## Licence
 

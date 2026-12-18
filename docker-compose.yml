@@ -1,6 +1,8 @@
 # Flightwall without Home Assistant: the same collector and page, on port 8099.
-#   cp .env.example .env    # then fill in at least FW_HOME_LAT / FW_HOME_LON
+#   cp .env.example .env    # then fill in FW_HOME_LAT / FW_HOME_LON and TZ
+#   mkdir -p data           # BEFORE the first start: Docker would make it owned by root, and the app runs as 1000
 #   docker compose up -d     # then open http://<this machine>:8099
+# The page has no login: anyone who can reach this port sees it. Keep it on your home network.
 # Your own settings go in ./data/config.json (see config.example.json); everything it records stays in ./data.
 services:
   flightwall:
@@ -15,6 +17,7 @@ services:
     environment:
       FW_DATA: /data
       FW_CONFIG: /data/config.json
+      FW_PORT: "8099"                # inside the container; change the published port with FW_PORT in .env
     volumes:
       - ./custom_components/flightwall:/app:ro
       - ./data:/data

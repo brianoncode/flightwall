@@ -53,7 +53,8 @@ def bbox(home):
     q = (round(home[0], 1), round(home[1], 1))
     dlat = KEEP_NM / 60.0 + 0.1
     dlon = dlat / max(math.cos(math.radians(q[0])), 0.1)
-    return q[0] - dlat, q[1] - dlon, q[0] + dlat, q[1] + dlon
+    # Overpass cannot take a box across 180°: near it the map stops at the line (the aircraft do not)
+    return max(q[0] - dlat, -90.0), max(q[1] - dlon, -180.0), min(q[0] + dlat, 90.0), min(q[1] + dlon, 180.0)
 
 
 def fetch(home, log=print):
@@ -81,7 +82,7 @@ class Frame:
         self.cos = math.cos(math.radians(home[0]))
 
     def xy(self, lat, lon):
-        return (lon - self.lon0) * 60 * self.cos, (lat - self.lat0) * 60
+        return ((lon - self.lon0 + 180.0) % 360.0 - 180.0) * 60 * self.cos, (lat - self.lat0) * 60
 
 
 # ---------------------------------------------------------------- the map
@@ -261,6 +262,8 @@ def build(home, data, log=print, tries=6, stop=None):
         try:
             log('area: asking OpenStreetMap (Overpass) for the map around the query point')
             osm = fetch(home, log)
+            if stop is not None and stop.is_set():     # unloaded while Overpass was answering: write nothing
+                return False
             os.makedirs(data, exist_ok=True)
             with gzip.open(os.path.join(data, 'osm.json.gz'), 'wt') as f:      # ~10 MB raw, ~1.5 MB packed (it lands in backups)
                 json.dump(osm, f, separators=(',', ':'))

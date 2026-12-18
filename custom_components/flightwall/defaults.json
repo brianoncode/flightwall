@@ -2,6 +2,7 @@
   "scope_nm": 20,
   "map_nm": 12,
   "home_elev_ft": 0,
+  "units": "imperial",
   "poll_s": 8,
   "poll_close_s": 4,
   "flyover": {

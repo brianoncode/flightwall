@@ -1,0 +1,29 @@
+name: Something is wrong
+description: A bug, or something that does not work the way the README says
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Flightwall version
+      description: Settings > Devices & services > Flightwall, or the card's banner in the browser console
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Home Assistant version (or "Docker" if you run it on its own)
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: >-
+        Settings > System > Logs, filtered on "flightwall". For more, add `custom_components.flightwall: info` under
+        `logger:` in configuration.yaml. Remove anything you would rather not share: the logs never contain your
+        coordinates, but the time-lapse and map files are drawn around your home.
+      render: text
