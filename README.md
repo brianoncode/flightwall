@@ -25,7 +25,8 @@ your own home, with live traffic.*
   helicopter, military …) sized relative to a 737, coloured by altitude.
 - **Where it will go next.** Every pass is recorded, and the dashed line ahead of the featured aircraft is the path
   that earlier aircraft flew from the same spot, heading and height. Arrivals bend round to the runway, departures
-  turn on course and trainers fly circuits, so it isn't just a straight line.
+  turn on course and trainers fly circuits, so it isn't just a straight line, and it gets better the longer it runs:
+  [how it learns](#how-it-learns-where-aircraft-go).
 - **The interesting aircraft first.** The panel cycles through the aircraft that are, or soon will be, high in your
   sky and coming your way, plus helicopters and military, not simply the nearest.
 - **A flyover takeover.** When an aircraft is about to pass close overhead, the page becomes the split-flap board,
@@ -74,6 +75,30 @@ recorded; after that it's rebuilt each night, so today's flights show up tomorro
 
 *Pictures: a shared copy of real recordings, centred on a public stand-in for home (St. Vincent hospital,
 Portland), which is what `make-share.py --center … --marker` makes.*
+
+## How it learns where aircraft go
+
+Aircraft don't fly straight on. Arrivals are turned onto the runway, departures turn on course, and trainers fly
+circuits, but around any one home they follow the same few corridors over and over. So Flightwall predicts from what
+earlier aircraft did, not from a model of flying:
+
+1. **It records every pass** within 22 nm, point by point (`tracks-YYYY-MM.jsonl` in its data folder), and keeps the
+   last 30 days in memory. Passes from the runway direction the main airport uses least are kept for up to six months,
+   so a once-a-month wind change still has history to draw on.
+2. **For the featured aircraft, it finds passes that went through the same spot** (within 1 nm), on the same heading
+   (25°) and at the same height (3,500 ft), and scores them on how well they match what this aircraft is doing: its
+   speed above all (an arrival slowing down and a departure speeding up share the same sky), then where it was one
+   and three minutes ago, how it is turning and climbing, whether its destination lies the same way, and whether the
+   same flight number flew here before (scheduled flights repeat daily).
+3. **It draws a path somebody really flew:** the most typical of the five best matches, not an average that no
+   aircraft flew. That path's next five minutes are moved sideways onto the aircraft and stretched to its speed.
+
+On a new install there is nothing to match, so the line is a fainter straight guess along the present heading. Real
+paths start to appear within a day, and they keep improving for weeks. On a week of Portland passes it was still
+getting better when the week ran out. Measured against the paths aircraft then really flew, this matching put the
+line 17% closer than a simpler nearest-match version, 37% closer for climbing departures, and found a path 99% of the
+time instead of 86%. `tools/paths-backtest.py` scores it on your own recordings. All of this happens on your own
+machine: the recordings never leave it.
 
 ## Install
 
