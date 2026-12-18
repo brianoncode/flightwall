@@ -1135,20 +1135,53 @@ def demo(which):
                 'shape': shape_of(typ, kind)[0], 'size': shape_of(typ, kind)[1],
                 'airline': airline, 'flight': flight, 'code': None, 'route': route, 'route_rejected': None,
                 'route_src': 'demo' if route else None, 'route_pending': False,
-                'eta_min': {'DAL179': 6, 'ASA1660': 31, 'SKW3471': 95}.get(cs), 'score': round(elevation(d, alt) + (0 if alt > 3000 or d < 5 else -20), 1), 'x': x, 'y': y, 'vx': vx, 'vy': vy,
+                'eta_min': {'DAL179': 8, 'ASA1660': 31, 'SKW3471': 95, 'SWA1886': 2, 'ASA595': 205, 'FDX1252': 14, 'ACA553': 118}.get(cs), 'score': round(elevation(d, alt) + (0 if alt > 3000 or d < 5 else -20), 1), 'x': x, 'y': y, 'vx': vx, 'vy': vy,
                 'alt': alt, 'vs': vs, 'gs': gs, 'trk': trk, 'dist': round(d, 2), 'brg': round(brg), 'look': compass(brg),
                 'elev': round(elevation(d, alt), 1),
                 'trail': [[x - vx * k * 8 / 3600, y - vy * k * 8 / 3600] for k in range(6, 0, -1)], 'ahead': None}
 
     def rt(o, oc, d, dc):
         return {'o': {'iata': o, 'city': oc}, 'd': {'iata': d, 'city': dc}}
+
+    def flown(corners, step, n):
+        """The path through these corners, turns rounded off, as n points `step` nm apart (the 'ahead' line)."""
+        pts = [corners[0]]
+        for a, b, c in zip(corners, corners[1:], corners[2:]):
+            for f in (0.6, 0.8):                                    # ease into the turn ...
+                pts.append([b[0] + (a[0] - b[0]) * (1 - f) * 0.5, b[1] + (a[1] - b[1]) * (1 - f) * 0.5])
+            for f in (0.2, 0.4):                                    # ... and out of it
+                pts.append([b[0] + (c[0] - b[0]) * f * 0.5, b[1] + (c[1] - b[1]) * f * 0.5])
+        pts.append(corners[-1])
+        out, left, i = [], step, 0
+        while i < len(pts) - 1 and len(out) < n:
+            (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+            seg = math.hypot(x1 - x0, y1 - y0)
+            if seg >= left:
+                f = left / seg
+                q = [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f]
+                out.append([round(q[0], 2), round(q[1], 2)]); pts[i] = q; left = step
+            else:
+                left -= seg; i += 1
+        return out
+
+    # A picture that makes sense around downtown Portland, with PDX landing west (runway 28, 299° true; the runway's
+    # east end is 4.2 nm east, 3.9 nm north of downtown). The Delta from Amsterdam is on a wide downwind leg south of
+    # the airport, and its line ahead is the way such arrivals go on: east past the airport, a left turn onto base,
+    # and another onto final for runway 28. The Southwest is already on final, the Alaska has just taken off from
+    # 28, the SkyWest is climbing out south-west, and the rest pass over or fly locally.
     fleet = [
-        ac(1, 'DAL179', 'Delta 179', 'Delta', 'A339', 'A330-900', 'large', -1.9, 2.2, 4200, -900, 178, 95, rt('AMS', 'Amsterdam', 'PDX', 'Portland')),
+        ac(1, 'DAL179', 'Delta 179', 'Delta', 'A339', 'A330-900', 'large', -1.9, 2.5, 7000, -800, 220, 119, rt('AMS', 'Amsterdam', 'PDX', 'Portland')),
         ac(2, 'ASA1660', 'Alaska 1660', 'Alaska', 'B738', '737-800', 'large', 9.5, 12.0, 28300, -2300, 454, 5, rt('DFW', 'Dallas-Fort Worth', 'SEA', 'Seattle')),
         ac(3, 'N18AC', 'N18AC', None, 'C172', 'Cessna 172', 'light', -9.8, 4.6, 2500, 0, 94, 250, None),
-        ac(4, 'SKW3471', 'SkyWest 3471', 'SkyWest', 'E75L', 'E175', 'large', -14.0, -8.0, 17200, 1800, 310, 200, rt('PDX', 'Portland', 'SFO', 'San Francisco')),
+        ac(4, 'SKW3471', 'SkyWest 3471', 'SkyWest', 'E75L', 'E175', 'large', -9.0, -6.0, 12500, 2000, 290, 200, rt('PDX', 'Portland', 'SFO', 'San Francisco')),
         ac(5, 'N417LF', 'N417LF', None, 'EC35', 'EC135', 'heli', 3.2, -2.4, 1400, 300, 110, 320, None),
+        ac(6, 'SWA1886', 'Southwest 1886', 'Southwest', 'B38M', '737 MAX 8', 'large', 8.75, 1.36, 1700, -750, 145, 299, rt('SJC', 'San Jose', 'PDX', 'Portland')),
+        ac(7, 'ASA595', 'Alaska 595', 'Alaska', 'B739', '737-900', 'large', -1.75, 7.18, 4500, 2500, 200, 299, rt('PDX', 'Portland', 'ANC', 'Anchorage')),
+        ac(8, 'FDX1252', 'FedEx 1252', 'FedEx', 'MD11', 'MD-11', 'large', -5.0, -7.0, 9000, -1500, 260, 20, rt('MEM', 'Memphis', 'PDX', 'Portland')),
+        ac(9, 'ACA553', 'Air Canada 553', 'Air Canada', 'A321', 'A321', 'large', 5.0, 21.0, 37000, 0, 470, 165, rt('YVR', 'Vancouver', 'LAX', 'Los Angeles')),
+        ac(10, 'N522SR', 'N522SR', None, 'SR22', 'Cirrus SR22', 'light', 10.5, 1.0, 3000, 0, 150, 80, None),
     ]
+    fleet[0]['ahead'] = flown([[-1.9, 2.5], [8.31, -3.16], [10.33, 0.49], [4.2, 3.88], [3.0, 4.55]], 1.15, 20)
     c = cfg()
     marks = [{'id': m['id'], 'x': round(to_xy(m['lat'], m['lon'])[0], 2), 'y': round(to_xy(m['lat'], m['lon'])[1], 2)} for m in c.get('airports', [])]
     base = {'t': time.time(), 'ok': True, 'err': None, 'scope_nm': c.get('scope_nm', 20), 'map_nm': c.get('map_nm', 12), 'units': c.get('units', 'imperial'), 'home_elev_ft': c.get('home_elev_ft', 0),
