@@ -1181,6 +1181,9 @@ def demo(which):
         ac(9, 'ACA553', 'Air Canada 553', 'Air Canada', 'A321', 'A321', 'large', 5.0, 21.0, 37000, 0, 470, 165, rt('YVR', 'Vancouver', 'LAX', 'Los Angeles')),
         ac(10, 'N522SR', 'N522SR', None, 'SR22', 'Cirrus SR22', 'light', 10.5, 1.0, 3000, 0, 150, 80, None),
     ]
+    # behind it, the five minutes a real aircraft shows (a point every 7 s): down from the north-north-west past
+    # Sauvie Island, then a left turn onto the downwind leg
+    fleet[0]['trail'] = flown([[-1.9, 2.5], [-3.65, 3.47], [-5.0, 6.0], [-8.0, 15.0], [-10.0, 21.0]], 0.45, 40)[::-1]
     fleet[0]['ahead'] = flown([[-1.9, 2.5], [8.31, -3.16], [10.33, 0.49], [4.2, 3.88], [3.0, 4.55]], 1.15, 20)
     c = cfg()
     marks = [{'id': m['id'], 'x': round(to_xy(m['lat'], m['lon'])[0], 2), 'y': round(to_xy(m['lat'], m['lon'])[1], 2)} for m in c.get('airports', [])]
