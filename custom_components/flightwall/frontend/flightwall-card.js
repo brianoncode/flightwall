@@ -1,0 +1,89 @@
+/* flightwall-card: the Flightwall page inside a Home Assistant dashboard.
+ *
+ *   type: custom:flightwall-card
+ *   view: map | dome | scope      what to show between flyovers (default map; scope = never take over the card)
+ *   zoom: 12                      map radius in nautical miles (default: map_nm in the config, 12)
+ *   kiosk: true                   wall tablet: a tap fires flightwall_dismiss (the blueprint sends the tablet back to
+ *                                 its home view) instead of stepping to the next aircraft. On by itself in Kiosk Satellite.
+ *   aspect_ratio: 16/10           when not in a panel view (a panel view fills the screen)
+ *   page: history                 the time-lapse page instead of the live board
+ *
+ * The page is served by the integration through Home Assistant itself, at a secret path the card asks for over the
+ * signed-in websocket connection, so it works wherever this dashboard works (https, remote access) with no extra
+ * setup. Shipped with the integration, which loads it by itself: no dashboard resource to add. */
+const VERSION = '0.1.0';
+
+class FlightwallCard extends HTMLElement {
+  static getStubConfig() { return { view: 'map' }; }
+
+  setConfig(c) {
+    if (c.view && !['map', 'dome', 'scope'].includes(c.view)) throw new Error('view must be map, dome or scope');
+    const old = this._c ? JSON.stringify(this._c) : null;
+    this._c = { ...(c || {}) };
+    if (old !== null && old !== JSON.stringify(this._c)) { this._url = null; this._load(); }
+    this._size();
+  }
+
+  set hass(h) { this._hass = h; if (!this._built) this._build(); }
+  set layout(v) { this._panel = v === 'panel'; this._grid = v === 'grid'; this._size(); }
+  set isPanel(v) { this._panel = !!v; this._size(); }
+  getCardSize() { return 8; }
+  getGridOptions() { return { columns: 'full', rows: 8, min_rows: 4 }; }
+
+  connectedCallback() {
+    for (let n = this; n; n = n.parentNode || n.host) if (n.localName === 'hui-panel-view') { this._panel = true; break; }
+    this._size();
+    if (this._hass && !this._built) this._build();
+  }
+
+  _build() {
+    this._built = true;
+    this.attachShadow({ mode: 'open' }).innerHTML = `<style>
+      :host{display:block;height:100%}
+      ha-card{position:relative;overflow:hidden;background:#04060a;width:100%;aspect-ratio:var(--fw-ar,16/10);height:var(--fw-h,auto)}
+      iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+      .m{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;color:#9aa3b0;font:16px/1.45 var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
+      .off iframe{display:none}.off .m{display:flex}</style>
+      <ha-card><iframe title="Flights overhead" allow="fullscreen"></iframe><div class="m"></div></ha-card>`;
+    this._card = this.shadowRoot.querySelector('ha-card');
+    this._size();
+    this._load();
+  }
+
+  _size() {
+    if (!this._card) return;
+    const fill = this._panel || this._grid;
+    const h = this._grid ? '100%' : this._panel ? 'calc(100vh - var(--header-height, 56px) - env(safe-area-inset-top, 0px))' : 'auto';
+    this._card.style.setProperty('--fw-h', h);
+    this._card.style.setProperty('--fw-ar', fill ? 'auto' : String((this._c && this._c.aspect_ratio) || '16/10'));
+  }
+
+  _say(html) { this._card.classList.add('off'); this._card.querySelector('.m').innerHTML = html; }
+
+  async _load() {
+    if (!this._card || !this._hass) return;
+    let r;
+    try {
+      r = await this._hass.connection.sendMessagePromise({ type: 'flightwall/page' });
+    } catch (e) {
+      this._say(`<div><b style="color:#e8eaed;font-size:19px">Flightwall</b><br>${(e && e.message) || 'Not available'}</div>`);
+      clearTimeout(this._t); this._t = setTimeout(() => this._load(), 30000);
+      return;
+    }
+    const c = this._c || {}, q = new URLSearchParams();
+    if (c.view === 'dome') q.set('quiet', 'dome');
+    if (c.view === 'scope') q.set('tier', 'scope');
+    if (c.zoom) q.set('zoom', String(c.zoom));
+    if (c.kiosk || (c.kiosk !== false && window.kioskSatellite)) q.set('kiosk', '1');
+    const url = r.url + (c.page === 'history' ? 'history.html' : '') + (q.toString() ? '?' + q : '');
+    if (url !== this._url) { this._url = url; this.shadowRoot.querySelector('iframe').src = url; }
+    this._card.classList.remove('off');
+  }
+}
+
+if (!customElements.get('flightwall-card')) {
+  customElements.define('flightwall-card', FlightwallCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: 'flightwall-card', name: 'Flightwall', description: 'Aircraft around home: a map, and a split-flap board when one is overhead', preview: false, documentationURL: 'https://github.com/mthole/flightwall' });
+  console.info(`%c FLIGHTWALL-CARD %c ${VERSION} `, 'color:#04060a;background:#ffb547;font-weight:700', 'color:#ffb547;background:#04060a');
+}

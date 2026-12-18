@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Flights overhead</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #04060a; overflow: hidden; }
+  #host { position: fixed; inset: 0; }
+</style>
+<div id="host"></div>
+<script type="module">
+  // ?demo=scope|quiet|flyover|flyover-noroute|flyover-airline|offline   canned data (no effect on the real state)
+  // ?tier=scope                                         never take over (for embedding as an ambient view)
+  // ?zoom=20                                            map radius in nautical miles (default: config map_nm, 12)
+  // ?kiosk=1                                            on the wall tablet: a tap sends the tablet back to the hub
+  // ?quiet=dome                                         quiet tier as the sky dome instead of the map
+  // __BUILD__ is filled in by the server (a fingerprint of this folder). It is on the module's address so a browser
+  // that caches hard still gets the new code, and board.js reloads the page when the server's fingerprint moves on.
+  const BUILD = '__BUILD__', q = new URLSearchParams(location.search);
+  const { FlightBoard } = await import('./board.js?v=' + BUILD);
+  window.wall = new FlightBoard(document.getElementById('host'), { api: new URL('.', location.href).href.replace(/\/$/, ''), build: BUILD, demo: q.get('demo'), tier: q.get('tier'), quiet: q.get('quiet'), zoom: q.get('zoom'), kiosk: q.get('kiosk') });
+</script>
+</html>

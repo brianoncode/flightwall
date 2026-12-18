@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Flightwall",
+        "description": "Shows the aircraft around your home location (Settings > System > General) and tells you when one is overhead. Positions come from adsb.fi, free and without an account. Routes come from free databases; a FlightAware AeroAPI key (optional, billed per lookup beyond its free $5 a month) makes the route on the flyover board exact.",
+        "data": { "aeroapi_key": "FlightAware AeroAPI key (optional)" }
+      }
+    },
+    "abort": {
+      "no_home": "Set your home location first: Settings > System > General.",
+      "single_instance_allowed": "Flightwall is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Flightwall",
+        "description": "Leave the key empty to use the free route databases only.",
+        "data": { "aeroapi_key": "FlightAware AeroAPI key (optional)" }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": { "flyover": { "name": "Flyover" } },
+    "sensor": { "aircraft": { "name": "Aircraft nearby" } }
+  }
+}
