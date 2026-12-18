@@ -37,9 +37,9 @@ const band = (a25) => Math.min(10, Math.floor(a25 * 25 / 4000));          // alt
 // ---------------------------------------------------------------- data
 async function load() {
   const res = await fetch('./history-data.json', { cache: 'no-store' }).catch(() => null);
-  if (!res || !res.ok) {            // a new install: history.py makes the first one about an hour after recording starts
+  if (!res || !res.ok) {            // a new install: history.py first tries a minute after start, then every 15 minutes
     document.body.classList.add('empty');
-    $('load').textContent = 'No time-lapse yet. The first one is made about an hour after the first flights are recorded, then every night.';
+    $('load').textContent = 'No time-lapse yet. The first one is made within about 15 minutes of the first flights being recorded, then every night.';
     setTimeout(() => location.reload(), 10 * 60 * 1000);
     return false;
   }

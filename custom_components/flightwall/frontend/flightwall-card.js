@@ -34,6 +34,7 @@ class FlightwallCard extends HTMLElement {
     for (let n = this; n; n = n.parentNode || n.host) if (n.localName === 'hui-panel-view') { this._panel = true; break; }
     this._size();
     if (this._hass && !this._built) this._build();
+    else if (this._built && !this._t) this._load();
   }
 
   _build() {
@@ -73,6 +74,7 @@ class FlightwallCard extends HTMLElement {
 
   disconnectedCallback() {
     if (this._onResize) { window.removeEventListener('resize', this._onResize); this._onResize = null; }
+    clearTimeout(this._t); this._t = null;
   }
 
   _say(html) { this._card.classList.add('off'); this._card.querySelector('.m').innerHTML = html; }
@@ -95,6 +97,8 @@ class FlightwallCard extends HTMLElement {
     const url = r.url + (c.page === 'history' ? 'history.html' : '') + (q.toString() ? '?' + q : '');
     if (url !== this._url) { this._url = url; this.shadowRoot.querySelector('iframe').src = url; }
     this._card.classList.remove('off');
+    // ask again every few minutes: after "Make a new page link" an open card (a wall tablet) moves to the new address
+    clearTimeout(this._t); this._t = setTimeout(() => this._load(), 300000);
   }
 }
 
