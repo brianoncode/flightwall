@@ -9,11 +9,13 @@ screen turns into a split-flap departures board: the flight, where it's going, h
 
 <p>
   <img src="docs/img/flyover.jpg" alt="Flyover board" width="49%">
-  <img src="docs/img/dome.jpg" alt="Sky dome" width="49%">
+  <img src="docs/img/dome.jpg" alt="Sky view" width="49%">
 </p>
 
-*Pictures: the built-in demo data (`?demo=scope`, `?demo=flyover`), around downtown Portland: a Delta A330 from
-Amsterdam on its way in to PDX. Yours is drawn around your own home, with live traffic.*
+*Above: the map, the flyover board, and the sky view (looking straight up: overhead in the middle, the horizon at
+the rim, so no ground map). The pictures use the built-in demo data (`?demo=scope`, `?demo=flyover`) around downtown
+Portland, with PDX landing west: a Delta A330 from Amsterdam on its downwind leg, and the dashed line showing how it
+will turn in to land. Yours is drawn around your own home, with live traffic.*
 
 ## What it does
 
@@ -53,7 +55,9 @@ landing, the training circuits round the small fields, the helicopter routes, an
 Colour it by activity (landing, taking off, local flying, passing through), runway direction, aircraft type or
 altitude; click a legend entry to hide it; zoom closer in; open the numbers by day.
 
-![Typical day: 19 days overlaid at 14:06](docs/img/timelapse-typical-day.jpg)
+![Typical day: 19 days overlaid, midnight to midnight](docs/img/timelapse-day.gif)
+
+*Typical day, sped up: 19 days of traffic laid over one 24-hour clock, in 12 seconds.*
 
 To open it, add a view with the card in time-lapse mode (a **Panel** view fills the screen):
 
