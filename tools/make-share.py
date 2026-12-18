@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a copy of the time-lapse page to put on the web: a folder of static files.
 
-  FW_HOME_LAT=.. FW_HOME_LON=.. python3 tools/make-share.py DATA_DIR OUT_DIR [--center LAT,LON --where NAME]
+  FW_HOME_LAT=.. FW_HOME_LON=.. python3 tools/make-share.py DATA_DIR OUT_DIR [--center LAT,LON --where NAME [--marker]]
 
 Default (the owner's choice, 2026-12-08): the same house-centred picture as the live page, house marker included,
 for sharing with people who already know where it is. ⚠️ That copy shows where the house is to within a few yards
@@ -10,7 +10,8 @@ index it, and the link should not be posted anywhere public.
 
 With --center the copy gives nothing away: it is centred on a public point you choose
 (a downtown square, say; --where names it on the page), cut to a circle around that point which lies wholly inside the recorded area, has no house
-marker, and its map is rebuilt around the same point and cut to the same circle. Nothing in the output is centred
+marker (unless --marker puts one on that point, as a stand-in home), and its map is rebuilt around the same point
+and cut to the same circle. Nothing in the output is centred
 on, bounded by or measured from the house. (DATA_DIR/osm.json is the Overpass extract area.py saved; its own
 bounding box is around home, which is why the map is cut to the circle and not just shifted.)
 
@@ -39,6 +40,7 @@ if '--center' in args:
     CENTER = tuple(float(v) for v in args[args.index('--center') + 1].split(','))
 if '--where' in args:
     WHERE = args[args.index('--where') + 1]
+MARKER = '--marker' in args
 HOME = (float(os.environ['FW_HOME_LAT']), float(os.environ['FW_HOME_LON']))
 
 
@@ -82,7 +84,7 @@ if CENTER is None:
 
 radius = None
 for r in (15, 14, 13, 12, 11, 10):     # the largest round radius that stays inside the recorded area
-    p = subprocess.run([sys.executable, os.path.join(APP, 'history.py'), data_dir, out, '--center', '%f,%f' % CENTER, '--radius', str(r), '--where', WHERE],
+    p = subprocess.run([sys.executable, os.path.join(APP, 'history.py'), data_dir, out, '--center', '%f,%f' % CENTER, '--radius', str(r), '--where', WHERE] + (['--marker'] if MARKER else []),
                        capture_output=True, text=True)
     if p.returncode == 0:
         radius = r
