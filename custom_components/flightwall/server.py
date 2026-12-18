@@ -1135,7 +1135,7 @@ def demo(which):
                 'shape': shape_of(typ, kind)[0], 'size': shape_of(typ, kind)[1],
                 'airline': airline, 'flight': flight, 'code': None, 'route': route, 'route_rejected': None,
                 'route_src': 'demo' if route else None, 'route_pending': False,
-                'eta_min': {'DAL179': 8, 'ASA1660': 31, 'SKW3471': 95, 'SWA1886': 2, 'ASA595': 205, 'FDX1252': 14, 'ACA553': 118}.get(cs), 'score': round(elevation(d, alt) + (0 if alt > 3000 or d < 5 else -20), 1), 'x': x, 'y': y, 'vx': vx, 'vy': vy,
+                'eta_min': {'DAL179': 7, 'ASA1660': 31, 'SKW3471': 95, 'SWA1886': 2, 'ASA595': 205, 'FDX1252': 14, 'ACA553': 118}.get(cs), 'score': round(elevation(d, alt) + (0 if alt > 3000 or d < 5 else -20), 1), 'x': x, 'y': y, 'vx': vx, 'vy': vy,
                 'alt': alt, 'vs': vs, 'gs': gs, 'trk': trk, 'dist': round(d, 2), 'brg': round(brg), 'look': compass(brg),
                 'elev': round(elevation(d, alt), 1),
                 'trail': [[x - vx * k * 8 / 3600, y - vy * k * 8 / 3600] for k in range(6, 0, -1)], 'ahead': None}
@@ -1170,7 +1170,7 @@ def demo(which):
     # and another onto final for runway 28. The Southwest is already on final, the Alaska has just taken off from
     # 28, the SkyWest is climbing out south-west, and the rest pass over or fly locally.
     fleet = [
-        ac(1, 'DAL179', 'Delta 179', 'Delta', 'A339', 'A330-900', 'large', -1.9, 2.5, 7000, -800, 220, 119, rt('AMS', 'Amsterdam', 'PDX', 'Portland')),
+        ac(1, 'DAL179', 'Delta 179', 'Delta', 'A339', 'A330-900', 'large', -0.94, 1.97, 8000, -800, 220, 119, rt('AMS', 'Amsterdam', 'PDX', 'Portland')),
         ac(2, 'ASA1660', 'Alaska 1660', 'Alaska', 'B738', '737-800', 'large', 9.5, 12.0, 28300, -2300, 454, 5, rt('DFW', 'Dallas-Fort Worth', 'SEA', 'Seattle')),
         ac(3, 'N18AC', 'N18AC', None, 'C172', 'Cessna 172', 'light', -9.8, 4.6, 2500, 0, 94, 250, None),
         ac(4, 'SKW3471', 'SkyWest 3471', 'SkyWest', 'E75L', 'E175', 'large', -9.0, -6.0, 12500, 2000, 290, 200, rt('PDX', 'Portland', 'SFO', 'San Francisco')),
@@ -1183,8 +1183,8 @@ def demo(which):
     ]
     # behind it, the five minutes a real aircraft shows (a point every 7 s): down from the north-north-west past
     # Sauvie Island, then a left turn onto the downwind leg
-    fleet[0]['trail'] = flown([[-1.9, 2.5], [-3.65, 3.47], [-5.0, 6.0], [-8.0, 15.0], [-10.0, 21.0]], 0.45, 40)[::-1]
-    fleet[0]['ahead'] = flown([[-1.9, 2.5], [8.31, -3.16], [10.33, 0.49], [4.2, 3.88], [3.0, 4.55]], 1.15, 20)
+    fleet[0]['trail'] = flown([[-0.94, 1.97], [-3.65, 3.47], [-5.0, 6.0], [-8.0, 15.0], [-10.0, 21.0]], 0.45, 40)[::-1]
+    fleet[0]['ahead'] = flown([[-0.94, 1.97], [8.31, -3.16], [10.33, 0.49], [4.2, 3.88], [3.0, 4.55]], 1.15, 20)
     c = cfg()
     marks = [{'id': m['id'], 'x': round(to_xy(m['lat'], m['lon'])[0], 2), 'y': round(to_xy(m['lat'], m['lon'])[1], 2)} for m in c.get('airports', [])]
     base = {'t': time.time(), 'ok': True, 'err': None, 'scope_nm': c.get('scope_nm', 20), 'map_nm': c.get('map_nm', 12), 'units': c.get('units', 'imperial'), 'home_elev_ft': c.get('home_elev_ft', 0),
