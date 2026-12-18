@@ -105,6 +105,13 @@ anywhere your dashboard works (https, Nabu Casa, a VPN), and nobody without the 
 
 ### Flip a wall tablet to the board
 
+This is what it was built for. Our wall tablet normally shows the house: lights, doors, the weather. When you hear a
+plane low overhead, by the time you look up at the tablet it has already woken and turned into the split-flap board:
+the Alaska flight from Seattle, 3,200 ft, look northwest. When the plane has gone, the tablet goes back to the house
+on its own (ours also turns the screen off again if nobody's in the room), and a tap sends it back sooner. Nobody has
+to open anything, and the board only takes over for aircraft you could actually see, about one every ten minutes in
+the day near a busy airport.
+
 Import the blueprint:
 
 [![Open your Home Assistant instance and show the blueprint import dialog.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fmthole%2Fflightwall%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fflightwall%2Fflyover_tablet.yaml)
