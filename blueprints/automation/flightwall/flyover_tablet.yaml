@@ -1,0 +1,85 @@
+blueprint:
+  name: Flightwall — show flyovers on a wall tablet
+  description: >-
+    When an aircraft is overhead (Flightwall's Flyover sensor turns on), run the "show" actions, for example switch
+    a wall tablet to the dashboard view that holds the Flightwall card. When it has passed, or someone taps the page
+    (a card with `kiosk: true`), run the "back" actions.
+
+
+    Runs in restart mode on purpose: a flyover that ends while the "show" actions are still running cancels them, so
+    the "back" actions always have the last word and the screen is never left on the flight page. (Queued runs can
+    read the screen's state before an earlier run has finished changing it.)
+  domain: automation
+  source_url: https://github.com/mthole/flightwall/blob/main/blueprints/automation/flightwall/flyover_tablet.yaml
+  input:
+    flyover:
+      name: Flyover sensor
+      selector:
+        entity:
+          filter:
+            - integration: flightwall
+              domain: binary_sensor
+      default: binary_sensor.flightwall_flyover
+    show:
+      name: Show the flight page
+      description: For example select the flights view in Kiosk Satellite or Fully Kiosk, or browser_mod.navigate.
+      selector:
+        action: {}
+    back:
+      name: Go back
+      description: Undo what "show" did, for example select the tablet's home view again.
+      selector:
+        action: {}
+    after:
+      name: Not before
+      selector:
+        time: {}
+      default: "07:00:00"
+    before:
+      name: Not after
+      selector:
+        time: {}
+      default: "22:00:00"
+
+mode: restart
+
+variables:
+  after: !input after
+  before: !input before
+
+triggers:
+  - trigger: state
+    entity_id: !input flyover
+    to: "on"
+    id: show
+  - trigger: state
+    entity_id: !input flyover
+    from: "on"
+    to: "off"
+    id: back
+  - trigger: event
+    event_type: flightwall_dismiss
+    id: tapped
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: show
+          - condition: time
+            after: !input after
+            before: !input before
+        sequence: !input show
+      - conditions:
+          # back only after a flyover that began inside the hours (one at 21:59 still gets put away at 22:02)
+          - condition: trigger
+            id: back
+          - condition: template
+            value_template: >-
+              {% set t = as_local(trigger.from_state.last_changed).strftime('%H:%M:%S') %}
+              {% if after <= before %}{{ after <= t < before }}{% else %}{{ t >= after or t < before }}{% endif %}
+        sequence: !input back
+      - conditions:
+          - condition: trigger
+            id: tapped
+        sequence: !input back

@@ -1,0 +1,30 @@
+# Flightwall without Home Assistant: the same collector and page, on port 8099.
+#   cp .env.example .env    # then fill in at least FW_HOME_LAT / FW_HOME_LON
+#   docker compose up -d     # then open http://<this machine>:8099
+# Your own settings go in ./data/config.json (see config.example.json); everything it records stays in ./data.
+services:
+  flightwall:
+    image: python:3.13-alpine          # standard library only: nothing to build or install
+    container_name: flightwall
+    restart: unless-stopped
+    user: "${FW_UID:-1000}:${FW_GID:-1000}"
+    command: ["python", "-u", "/app/server.py"]
+    ports:
+      - "${FW_PORT:-8099}:8099"
+    env_file: .env
+    environment:
+      FW_DATA: /data
+      FW_CONFIG: /data/config.json
+    volumes:
+      - ./custom_components/flightwall:/app:ro
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    # healthy = the collector is up AND its aircraft data is fresh (/healthz is 503 once it is 90 s old)
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/healthz', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s

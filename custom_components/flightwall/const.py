@@ -1,0 +1,10 @@
+"""Constants for the Flightwall integration."""
+
+DOMAIN = "flightwall"
+CONF_AEROAPI_KEY = "aeroapi_key"
+CONF_TOKEN = "token"
+SIGNAL_UPDATE = "flightwall_update"
+EVENT_FLYOVER_START = "flightwall_flyover_start"
+EVENT_FLYOVER_END = "flightwall_flyover_end"
+EVENT_DISMISS = "flightwall_dismiss"
+CARD_URL = "/flightwall_files/flightwall-card.js"
