@@ -31,9 +31,41 @@ screen turns into a split-flap departures board: the flight, where it's going, h
 - **Routes you can trust.** Free route databases are often wrong (they're keyed by flight number, which airlines
   reuse), so a route is shown only when it fits where the aircraft actually is and where it's heading. An optional
   FlightAware key makes the route on the flyover board exact.
-- **A time-lapse page** of everything recorded: a replay, a typical day, and a long exposure.
+- **A time-lapse of your sky.** Every pass is recorded, and each night it becomes a replay, a typical day and a
+  long exposure of everything that flew over: [see below](#time-lapse).
 - **Made for a tablet on the wall.** It redraws only when the data changes and glides at 5 frames a second, so it
   doesn't cook an old tablet. It reloads itself when it's updated, even in kiosk browsers that cache hard.
+
+## Time-lapse
+
+Every pass is kept, and each night at about 03:20 Flightwall turns the last 30 days into a time-lapse of your sky.
+After a week or two you can see the shape of it: the approach and departure corridors, which way the airport is
+landing, the training circuits round the small fields, the helicopter routes, and the morning and evening rushes.
+
+![Long exposure: 19 days at once](docs/img/timelapse-long-exposure.jpg)
+
+- **Replay:** every flight on the map minute by minute, at 5 minutes to 4 hours a second, with the runway in use and
+  (in the US) the wind and cloud from the nearest airport's weather reports.
+- **Typical day:** all the days laid over one another on a 24-hour clock, so you see what a normal 2 pm looks like.
+- **Long exposure:** everything at once.
+
+Colour it by activity (landing, taking off, local flying, passing through), runway direction, aircraft type or
+altitude; click a legend entry to hide it; zoom closer in; open the numbers by day.
+
+![Typical day: 19 days overlaid at 14:08](docs/img/timelapse-typical-day.jpg)
+
+To open it, add a view with the card in time-lapse mode (a **Panel** view fills the screen):
+
+```yaml
+type: custom:flightwall-card
+page: history
+```
+
+Without Home Assistant it's at `/history.html`. There's nothing to show until it has recorded for a day.
+To put a copy on the web, see `make-share.py` under [Tools](#tools).
+
+*Pictures: a shared copy of real recordings, centred on a public stand-in for home (St. Vincent hospital,
+Portland), which is what `make-share.py --center … --marker` makes.*
 
 ## Install
 
@@ -151,7 +183,7 @@ Then open `http://<that machine>:8099`. Flyovers are POSTed to `FW_WEBHOOK_URL` 
 `tools/` holds what's used to tune it on recorded data. Point them at the data folder: `analyze.py` (pass
 statistics, for the flyover thresholds), `paths-backtest.py` (how good the path prediction is), and `make-share.py`
 (a static copy of the time-lapse to put on the web; `--center LAT,LON` centres it on a public point, so it doesn't
-show where you live).
+show where you live, and `--marker` puts the home marker on that point instead).
 
 ## Licence
 

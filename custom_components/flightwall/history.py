@@ -38,6 +38,7 @@ ap.add_argument('--center', help='LAT,LON: a version to SHARE, centred on this p
 ap.add_argument('--radius', type=float, default=15.0, help='with --center: keep only what is within this many nm of it')
 ap.add_argument('--shared', action='store_true', help='a copy to put on the web: the page drops its link back to the live board')
 ap.add_argument('--where', default='home', help='with --center: what to call that point on the page, e.g. "downtown"')
+ap.add_argument('--marker', action='store_true', help='with --center: draw the home marker on that point (a stand-in home)')
 ap.add_argument('--config', help='the effective config (the collector writes it); default: defaults.json + config.json beside this file')
 a = ap.parse_args()
 LAT0, LON0 = float(os.environ['FW_HOME_LAT']), float(os.environ['FW_HOME_LON'])
@@ -212,7 +213,7 @@ if not a.no_weather and main and tracks:
 sx, sy = SHIFT or (0.0, 0.0)
 R = a.radius if SHIFT else 22
 meta = {
-    'generated': round(now), 'radius_nm': R, 'home': not SHIFT, 'shared': bool(a.shared or SHIFT), 'where': a.where, 'runway_deg': main[2] if main else None,
+    'generated': round(now), 'radius_nm': R, 'home': (not SHIFT) or a.marker, 'shared': bool(a.shared or SHIFT), 'where': a.where, 'runway_deg': main[2] if main else None,
     'tracks': tracks, 'flow': changes, 'wx': wx,
     'airports': [{'id': k, 'x': round((v[0] - sx) * KX, 2), 'y': round(v[1] - sy, 2)} for k, v in airports.items() if math.hypot(v[0] - sx, v[1] - sy) <= R],
     'places': [{'name': p['name'], 'x': round((xy(p['lat'], p['lon'])[0] - sx) * KX, 2), 'y': round(xy(p['lat'], p['lon'])[1] - sy, 2), 'big': bool(p.get('big'))}
