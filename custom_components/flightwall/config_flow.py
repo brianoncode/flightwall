@@ -17,8 +17,8 @@ from . import server as engine
 from .const import CONF_AEROAPI_KEY, CONF_NEW_LINK, CONF_RECEIVER_URL, CONF_TOKEN, DOMAIN
 
 _KEY = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
-# (Home Assistant doesn't allow addresses in the translated text, so the examples come in as placeholders)
-_EXAMPLES = {"tar1090_example": "http://192.168.1.20/tar1090/", "piaware_example": "http://piaware.local:8080/"}
+# (Home Assistant allows no addresses in translated text: the examples come in as placeholders, as code, not links)
+_EXAMPLES = {"tar1090_example": "`http://192.168.1.20/tar1090/`", "piaware_example": "`http://piaware.local:8080/`"}
 _URL = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
 
 

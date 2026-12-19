@@ -21,6 +21,9 @@
     "abort": {
       "no_home": "Set your home location first (under Settings > System).",
       "single_instance_allowed": "Flightwall is already set up."
+    },
+    "create_entry": {
+      "default": "Flightwall is tracking aircraft now. Reload this page before adding its card (in the mobile app, pull down from the top): the dashboard only finds the card after a reload."
     }
   },
   "options": {

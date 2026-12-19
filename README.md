@@ -63,8 +63,9 @@ When you update Flightwall later, restart Home Assistant; open dashboards and wa
 
 ### The card
 
-The card comes with the integration, so there is no dashboard resource to add. Reload any dashboard that was open
-while you installed it, then: Edit dashboard → Add card → search for **Flightwall**. It works best as the only card in
+The card comes with the integration, so there is no dashboard resource to add. After adding the integration, reload
+the page (in the mobile app, pull down from the top): until then the dashboard can't find the card, and says
+`Custom element not found: flightwall-card`. Then: Edit dashboard → Add card → search for **Flightwall**. It works best as the only card in
 a **Panel** view, where it fills the screen, and works in any other view too. Its options go in the card's code
 editor:
 
