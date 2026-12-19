@@ -142,8 +142,13 @@ landing, the training circuits round the small fields, the helicopter routes, an
   (the clip at the top of this page).
 - **Long exposure:** everything at once.
 
-Colour it by activity (landing, taking off, local flying, passing through), runway direction, aircraft type or
-altitude; click a legend entry to hide it; zoom closer in; open the numbers by day.
+Colour it by activity (landing at or taking off from each nearby airport, local flying, passing through), runway
+direction, aircraft type or altitude; click a legend entry to hide it; zoom closer in; open the numbers by day for
+airport-specific counts. The activity is inferred from the closest airport within four nautical miles of a track's
+low-altitude endpoint (below 2,500 ft), not a confirmed flight plan. If both endpoints match, an arrival takes
+precedence, so a pass is counted only once. Secondary airports appear once a recorded pass is attributed to them;
+the runway direction and weather still refer to the main airport. Existing recordings are reclassified on the next
+nightly rebuild without needing to collect new data.
 
 To open it, add a view with the card in time-lapse mode (a **Panel** view fills the screen):
 
