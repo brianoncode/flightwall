@@ -3,11 +3,20 @@
     "step": {
       "user": {
         "title": "Flightwall",
-        "description": "Shows the aircraft around your home location (set under Settings > System) and tells you when one is overhead. Positions come from adsb.fi, free and without an account. Routes come from free databases; a FlightAware AeroAPI key (optional, billed per lookup beyond its free $5 a month) makes the route on the flyover board exact.",
+        "description": "Shows the aircraft around your home location (set under Settings > System) and tells you when one is overhead. Aircraft positions come from adsb.fi, a free volunteer network, and routes from free databases. Both settings are optional, and you can change them later under Configure.",
         "data": {
+          "receiver_url": "Your own ADS-B receiver (optional)",
           "aeroapi_key": "FlightAware AeroAPI key (optional)"
+        },
+        "data_description": {
+          "receiver_url": "If you run a receiver (readsb, tar1090 or PiAware), Flightwall reads aircraft positions from it instead of adsb.fi, which stands in whenever it doesn't answer. Use the address of its map, such as http://192.168.1.20/tar1090/ or http://piaware.local:8080/.",
+          "aeroapi_key": "Routes come from free databases, which are often out of date, so a route is shown only when it fits where the aircraft is. With a key, Flightwall asks FlightAware about aircraft about to fly over, and the board shows the exact route. Each lookup costs $0.005; Flightwall stays within the $5 a month the Personal tier includes."
         }
       }
+    },
+    "error": {
+      "receiver_unreachable": "Home Assistant couldn't read the receiver at that address.",
+      "receiver_not_aircraft": "That address answered, but not with a receiver's aircraft list. Give the address of its map (tar1090 or SkyAware) or of data/aircraft.json."
     },
     "abort": {
       "no_home": "Set your home location first (under Settings > System).",
@@ -18,12 +27,22 @@
     "step": {
       "init": {
         "title": "Flightwall",
-        "description": "Leave the key empty to use the free route databases only. A new page link makes the old address stop working (for anyone who copied it); your cards, wall tablets included, move to the new one within 5 minutes.",
+        "description": "Aircraft positions come from adsb.fi, a free volunteer network, and routes from free databases, unless you set these.",
         "data": {
+          "receiver_url": "Your own ADS-B receiver (optional)",
           "aeroapi_key": "FlightAware AeroAPI key (optional)",
           "new_page_link": "Make a new page link"
+        },
+        "data_description": {
+          "receiver_url": "If you run a receiver (readsb, tar1090 or PiAware), Flightwall reads aircraft positions from it instead of adsb.fi, which stands in whenever it doesn't answer. Use the address of its map, such as http://192.168.1.20/tar1090/ or http://piaware.local:8080/.",
+          "aeroapi_key": "Routes come from free databases, which are often out of date, so a route is shown only when it fits where the aircraft is. With a key, Flightwall asks FlightAware about aircraft about to fly over, and the board shows the exact route. Each lookup costs $0.005; Flightwall stays within the $5 a month the Personal tier includes.",
+          "new_page_link": "Gives the board's page a new address, so the old one stops working for anyone who copied it. Your cards and wall tablets move to the new one within 5 minutes."
         }
       }
+    },
+    "error": {
+      "receiver_unreachable": "Home Assistant couldn't read the receiver at that address.",
+      "receiver_not_aircraft": "That address answered, but not with a receiver's aircraft list. Give the address of its map (tar1090 or SkyAware) or of data/aircraft.json."
     }
   },
   "entity": {

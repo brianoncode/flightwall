@@ -7,6 +7,7 @@ screen turns into a split-flap departures board: the flight, where it's going, h
 
 No receiver, antenna or account needed: aircraft positions come free from the [adsb.fi](https://adsb.fi) volunteer
 network, so all it needs is an internet connection and some coverage near you (most of North America and Europe).
+If you run your own receiver, it can read that instead.
 
 ![The map](docs/img/map.jpg)
 
@@ -55,7 +56,7 @@ Flightwall is a custom integration, from this repository. It needs Home Assistan
 
 Then go to Settings → Devices & services → Add integration → **Flightwall**. It uses your home location and
 elevation from Home Assistant (set under Settings → System). Leave the FlightAware key empty unless you have one
-(see [Routes](#routes)). Within a minute it is tracking aircraft, and the map arrives a minute or so later, once
+(see [Routes](#routes)), and the receiver empty unless you run one (see [Your own receiver](#your-own-receiver)). Within a minute it is tracking aircraft, and the map arrives a minute or so later, once
 OpenStreetMap has answered.
 
 When you update Flightwall later, restart Home Assistant; open dashboards and wall tablets reload by themselves.
@@ -188,6 +189,8 @@ machine: the recordings never leave it.
 | What | From | Cost |
 |---|---|---|
 | Aircraft positions, every 4 to 8 s | [adsb.fi](https://adsb.fi) open data, falling back to [adsb.lol](https://adsb.lol) when it's down | Free, no account. Personal, non-commercial use. |
+| Aircraft positions, every 2 s (optional) | [Your own receiver](#your-own-receiver) | Free |
+| Registration and type, where a receiver doesn't send them | [adsbdb](https://www.adsbdb.com), once per aircraft; US registrations are worked out from the hex code | Free |
 | Routes and airline names | [VRS standing data](https://github.com/vradarserver/standing-data) (CC0) and [adsbdb](https://www.adsbdb.com) | Free |
 | Confirmed routes on the flyover board (optional) | [FlightAware AeroAPI](https://www.flightaware.com/aeroapi/portal/) | $0.005 a lookup; the Personal tier includes $5 a month |
 | Map, towns, airports | [OpenStreetMap](https://www.openstreetmap.org/copyright) via Overpass, once | Free (ODbL; the page shows the credit) |
@@ -203,10 +206,23 @@ lookups a day and 900 a month, which stays inside the free $5; the limits are `a
 [docs/configuration.md](docs/configuration.md). Add or change the key under Settings → Devices & services →
 Flightwall → Configure (in Docker, `FW_AEROAPI_KEY` in `.env`).
 
+### Your own receiver
+
+If you run an ADS-B receiver, Flightwall can read it instead of adsb.fi. Give its address under Settings → Devices &
+services → Flightwall → Configure (in Docker, `FW_RECEIVER_URL` in `.env`): the address of its map, such as
+`http://<host>/tar1090/` for readsb or `http://<host>:8080/` for PiAware, or of its `data/aircraft.json`. Flightwall
+then reads it every 2 seconds. If it stops answering, adsb.fi stands in, and the receiver is tried again every minute.
+
+PiAware (dump1090-fa) doesn't send each aircraft's registration and type, and readsb sends them only with its aircraft
+database on. Flightwall works out US registrations from the aircraft's hex code and looks up the type at adsbdb, once
+per aircraft. It has been tested with sample files from both, not yet with a live receiver: if yours doesn't work,
+please open an issue.
+
 ## Privacy
 
 - The aircraft feeds and OpenStreetMap are only ever asked about **your home rounded to 0.1°**, a point a few miles
-  away. Distances are worked out on your own machine.
+  away. Distances are worked out on your own machine. With your own receiver, positions stay on your network; route
+  and aircraft lookups still name the flights they ask about.
 - The card's page lives at a random address that Home Assistant gives only to signed-in users. That address is the
   only key: anyone who has it can open the page without signing in, and the map is centred on your home. So don't
   share the address or pictures of your live map. If the address gets out, **Make a new page link** in the
@@ -287,7 +303,7 @@ the link.
 
 - [Flightradar24 integration](https://github.com/AlexandrErohin/home-assistant-flightradar24): sensors for the flights near you, from Flightradar24, for automations and dashboards.
 - [Airspace 3D Card](https://github.com/Eastyuk/airspace-3d-card): those flights in a 3D view of your sky. It also works with Flightwall's `sensor.flightwall_aircraft_nearby`.
-- [tar1090](https://github.com/wiedehopf/tar1090): the usual live map if you run your own ADS-B receiver. Flightwall doesn't read a receiver of its own; it uses the adsb.fi and adsb.lol feeds.
+- [tar1090](https://github.com/wiedehopf/tar1090): the usual live map if you run your own ADS-B receiver. Flightwall can [read the same receiver](#your-own-receiver).
 
 ## Licence
 

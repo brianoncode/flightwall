@@ -27,6 +27,7 @@ from . import area, server as engine
 from .const import (
     CARD_URL,
     CONF_AEROAPI_KEY,
+    CONF_RECEIVER_URL,
     CONF_TOKEN,
     DOMAIN,
     EVENT_DISMISS,
@@ -73,6 +74,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if hass.config.elevation:
         overrides["home_elev_ft"] = round(hass.config.elevation * 3.28084)     # Home Assistant keeps metres
     overrides["units"] = "metric" if hass.config.units is METRIC_SYSTEM else "imperial"    # how the page shows distances
+    if entry.options.get(CONF_RECEIVER_URL):
+        overrides["receiver_url"] = entry.options[CONF_RECEIVER_URL]       # a local ADS-B receiver, read first
 
     def notify(p: dict) -> None:
         """Called from the collector's threads. bus.fire and dispatcher_send are both thread-safe."""

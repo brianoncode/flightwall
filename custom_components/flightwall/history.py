@@ -226,7 +226,7 @@ if not a.no_weather and main and tracks:
 sx, sy = SHIFT or (0.0, 0.0)
 R = a.radius if SHIFT else 22
 meta = {
-    'generated': round(now), 'radius_nm': R, 'home': (not SHIFT) or a.marker, 'shared': bool(a.shared or SHIFT), 'where': a.where, 'runway_deg': main[2] if main else None, 'main_airport': main_id, 'units': cfg.get('units', 'imperial'),
+    'generated': round(now), 'radius_nm': R, 'home': (not SHIFT) or a.marker, 'shared': bool(a.shared or SHIFT), 'where': a.where, 'runway_deg': main[2] if main else None, 'main_airport': main_id, 'units': cfg.get('units', 'imperial'), 'receiver': bool(cfg.get('receiver_url')),
     'tracks': tracks, 'flow': changes, 'wx': wx,
     'airports': [{'id': k, 'x': round((v[0] - sx) * KX, 2), 'y': round(v[1] - sy, 2)} for k, v in airports.items() if math.hypot(v[0] - sx, v[1] - sy) <= R],
     'places': [{'name': p['name'], 'x': round((xy(p['lat'], p['lon'])[0] - sx) * KX, 2), 'y': round(xy(p['lat'], p['lon'])[1] - sy, 2), 'big': bool(p.get('big'))}

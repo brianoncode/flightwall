@@ -65,6 +65,7 @@ async function load() {
   S.zoom = M.radius_nm;
   $('sub').textContent = `${f(TR[0].t0)} to ${f(S.tLast)} · ${fmt(TR.length)} passes within ${Math.round(M.radius_nm * DU())} ${METRIC ? 'kilometres' : 'miles'} of ${M.where || 'home'}`;
   if (M.shared) for (const el of document.querySelectorAll('.homeonly')) el.remove();
+  if (M.receiver) $('posfrom').textContent = 'a local ADS-B receiver and ';      // (adsb.fi stands in while it is down)
   $('load').remove();
 }
 

@@ -9,7 +9,7 @@ Runs two ways, from the same code:
 
 One process, stdlib only:
   * polls adsb.fi for aircraft around a ROUNDED query point (the exact home position never leaves the LAN;
-    distances are worked out locally),
+    distances are worked out locally), or your own ADS-B receiver if you have one (receiver_url),
   * looks up routes at adsbdb and drops the ones that do not fit where the aircraft actually is
     (adsbdb is keyed by callsign and is often a different leg, or plain stale),
   * decides which aircraft is a "flyover" (tier 2) and tells Home Assistant by webhook (start / end),
@@ -20,7 +20,8 @@ One process, stdlib only:
 Config: defaults.json next to this file, overlaid by the user's config.json (re-read when it changes) and by
 area.json, which area.py builds from OpenStreetMap the first time (places, airports, runway heading). Standalone,
 private values come from the environment: FW_HOME_LAT, FW_HOME_LON, FW_WEBHOOK_URL (optional; "-start" / "-end" /
-"-home" / "-beat" is appended per event), FW_AEROAPI_KEY (optional), FW_DATA, FW_CONFIG, FW_PORT.
+"-home" / "-beat" is appended per event), FW_AEROAPI_KEY (optional), FW_RECEIVER_URL (optional), FW_DATA,
+FW_CONFIG, FW_PORT.
 Data credit: adsb.fi (positions; adsb.lol when it is down), adsbdb.com (routes, airlines), FlightAware AeroAPI
 (routes for flyovers).
 
@@ -48,7 +49,7 @@ else:
     import paths
 
 APP = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.1.5'
+VERSION = '0.1.6'
 UA = {'User-Agent': 'flightwall/%s (home flight display; github.com/mthole/flightwall)' % VERSION}
 NM_FT = 6076.12
 
@@ -96,6 +97,9 @@ lookup_hold = {}     # callsign -> not before this time (its last lookup failed 
 fa = {}              # callsign -> {'t': ts, 'hex': hex, 'r': route dict | None}   (FlightAware answers, memory only)
 fa_q = []            # (callsign, hex, registration) waiting for a FlightAware lookup
 fa_used = {'day': '', 'day_n': 0, 'month': '', 'month_n': 0}
+acinfo = {}          # hex -> {'t': ts, 'a': {'r', 't', 'desc', 'ownOp'} | None}: adsbdb's record of an aircraft (kept on disk)
+acinfo_q = []        # hex codes waiting for an adsbdb lookup
+acinfo_hold = {}     # hex -> not before this time (its last lookup failed outright)
 cache_dirty = False
 
 
@@ -373,6 +377,88 @@ def fetch_adsbdb(cs, m):
         return [{'src': 'adsbdb', 'o': ap(fr['origin']), 'd': ap(fr['destination'])}], False
 
 
+# ---------------------------------------------------------------- registration and type, by hex code
+# The hosted feeds send each aircraft's registration and type with its position. A local receiver running dump1090-fa
+# (PiAware) sends neither, and readsb only with its aircraft database switched on. US registrations follow from the
+# hex code by the FAA's own numbering; a missing type is asked of adsbdb.com, once per aircraft.
+NN_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'      # (no I or O)
+
+
+def n_number(hx):
+    """The US registration (N-number) an ICAO hex code from A00001 to ADF7C7 is issued with, or ''. The codes count
+    through the N-numbers in order: N1, N1A, N1AA..N1AZ, N1B.., N10, N10A.., and so on."""
+    try:
+        i = int(hx, 16) - 0xA00001
+    except (TypeError, ValueError):
+        return ''
+    if not 0 <= i < 915399:
+        return ''
+
+    def letters(o):                # 0: none; then A, AA..AZ, B, BA..BZ, ..: one letter or two
+        if o == 0:
+            return ''
+        o -= 1
+        return NN_LETTERS[o // 25] + ('' if o % 25 == 0 else NN_LETTERS[o % 25 - 1])
+    out = 'N%d' % (i // 101711 + 1)
+    i %= 101711
+    for size in (10111, 951, 35):  # the numbers under each next digit (and the 601 letter endings before them)
+        if i < 601:
+            return out + letters(i)
+        i -= 601
+        out += str(i // size)
+        i %= size
+    return out + ('' if i == 0 else (NN_LETTERS + '0123456789')[i - 1])    # a fifth character: one letter or digit
+
+
+def fetch_aircraft(hx):
+    """adsbdb's record of one aircraft. Returns (info or None, retry_later)."""
+    try:
+        j = http_json('https://api.adsbdb.com/v0/aircraft/' + urllib.parse.quote(hx))
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):         # 404: an aircraft adsbdb doesn't know
+            return None, False
+        log('adsbdb aircraft', hx, 'HTTP', e.code)
+        STOP.wait(20 if e.code == 429 else 2)
+        return None, True
+    except Exception as e:
+        log('adsbdb aircraft', hx, 'error', str(e)[:80])
+        return None, True
+    r = j.get('response') if isinstance(j, dict) else None
+    r = r.get('aircraft') if isinstance(r, dict) else None
+    if not isinstance(r, dict):
+        return None, False
+    s = lambda k: str(r.get(k) or '').strip()
+    return {'r': s('registration'), 't': s('icao_type'), 'desc': ' '.join(x for x in (s('manufacturer'), s('type')) if x),
+            'ownOp': s('registered_owner')}, False
+
+
+def with_info(a, hx, d):
+    """A position record with its missing registration and type filled in, where they are known: adsbdb's answer
+    (asked for if there is none yet) and the US registration the hex code was issued with. Lock held."""
+    a = dict(a)
+    e = acinfo.get(hx)
+    if e and e['a']:
+        for k, v in e['a'].items():
+            if v and not a.get(k):
+                a[k] = v
+    elif not a.get('t'):
+        want_info(hx, e, d)
+    if not a.get('r'):
+        a['r'] = n_number(hx)
+    return a
+
+
+def want_info(hx, e, d):
+    """Queue an adsbdb lookup for an aircraft near enough to be shown, unless it was asked about lately. Lock held."""
+    now = time.time()
+    if e and now - e['t'] < 14 * 86400:  # (an aircraft adsbdb didn't know: ask again in a fortnight)
+        return
+    if hx.startswith('~') or acinfo_hold.get(hx, 0) > now or hx in acinfo_q or len(acinfo_q) >= 100:
+        return                          # ('~': not an ICAO address, so nothing to look up)
+    if d <= max(cfg().get('scope_nm', 20), 25) + 3:
+        acinfo_q.append(hx)
+
+
 def lookup_worker():
     global cache_dirty
     last_save = time.time()
@@ -417,11 +503,38 @@ def lookup_worker():
                     for k in [k for k, v in lookup_hold.items() if v < time.time()]:
                         del lookup_hold[k]
             stop.wait(0.8)               # two small requests per new callsign; stay well under any sane rate limit
+        elif acinfo_q:
+            info_step()
         else:
             stop.wait(0.5)
         if cache_dirty and time.time() - last_save > 120:
             save_cache()
             last_save = time.time()
+
+
+def info_step():
+    """One adsbdb aircraft lookup from the queue (routes go first: they matter more)."""
+    global cache_dirty
+    with lock:
+        hx = acinfo_q[0] if acinfo_q else None
+    if not hx:
+        return
+    try:
+        info, retry = fetch_aircraft(hx)
+    except Exception as e:
+        log_error('aircraft lookup for %s failed' % hx, e)
+        info, retry = None, True
+    with lock:
+        if hx in acinfo_q:
+            acinfo_q.remove(hx)
+        if retry:
+            acinfo_hold[hx] = time.time() + 600
+            for k in [k for k, v in acinfo_hold.items() if v < time.time()]:
+                del acinfo_hold[k]
+        else:
+            acinfo[hx] = {'t': time.time(), 'a': info}
+            cache_dirty = True
+    STOP.wait(0.8)
 
 
 def save_cache():
@@ -432,6 +545,7 @@ def save_cache():
             body = {'routes': {k: v for k, v in routes.items() if now - v['t'] < 7 * 86400},
                     'airlines': {k: v for k, v in airlines.items() if now - v['t'] < 90 * 86400},
                     'learned': {k: v for k, v in learned.items() if now - v['t'] < 60 * 86400},
+                    'aircraft': {k: v for k, v in acinfo.items() if now - v['t'] < (90 if v['a'] else 14) * 86400},
                     'airports': airports}
             body = json.loads(json.dumps(body))      # a copy made under the lock: the workers keep changing these
         tmp = os.path.join(DATA, '.cache.json.%d.new' % threading.get_ident())
@@ -453,7 +567,9 @@ def load_cache():
         airlines.update(body.get('airlines', {}))
         learned.update(body.get('learned', {}))
         airports.update(body.get('airports', {}))
-        log('cache: %d routes, %d airlines, %d learned from FlightAware, %d airports' % (len(routes), len(airlines), len(learned), len(airports)))
+        acinfo.update(body.get('aircraft', {}))
+        log('cache: %d routes, %d airlines, %d learned from FlightAware, %d airports, %d aircraft'
+            % (len(routes), len(airlines), len(learned), len(airports), len(acinfo)))
     except FileNotFoundError:
         pass
     except Exception as e:
@@ -716,16 +832,68 @@ def predicted(t, now):
 # adsb.lol, and adsb.fi is left alone for a minute before it is tried again.
 FEEDS = [('adsb.fi', 'https://opendata.adsb.fi/api/v3/lat/%.1f/lon/%.1f/dist/%d'),
          ('adsb.lol', 'https://api.adsb.lol/v2/lat/%.1f/lon/%.1f/dist/%d')]
-feed = {'name': FEEDS[0][0], 'retry_main': 0, 'said': None}
+RECEIVER = 'local receiver'
+feed = {'name': FEEDS[0][0], 'retry_main': 0, 'retry_rx': 0, 'said': None}
+
+
+def receiver_url(c):
+    """The address of a local receiver's aircraft.json, from receiver_url, which may also be the address of its map
+    (http://host/tar1090/ for readsb, http://host:8080/ for PiAware's SkyAware) or just a host. '' if there is none."""
+    u = str(c.get('receiver_url') or '').strip()
+    if not u:
+        return ''
+    if '://' not in u:
+        u = 'http://' + u
+    if not urllib.parse.urlsplit(u).path.endswith('.json'):
+        u = u.split('?')[0].split('#')[0].rstrip('/') + '/data/aircraft.json'
+    return u
+
+
+def receiver_sample(j, radius):
+    """A local receiver's aircraft.json as a sample: readsb (tar1090) and dump1090-fa (PiAware) use the same fields as
+    the hosted feeds, but list them under 'aircraft' rather than 'ac', and send everything they hear rather than a
+    circle round home, so this keeps the aircraft within `radius` nm."""
+    ac = j.get('aircraft') if isinstance(j, dict) else None
+    if not isinstance(ac, list):
+        raise ValueError('no aircraft list in the answer: is that the address of its aircraft.json?')
+    near = []
+    for a in ac:
+        try:
+            if isinstance(a, dict) and a.get('hex') and math.hypot(*to_xy(float(a['lat']), float(a['lon']))) <= radius:
+                near.append(a)
+        except (KeyError, TypeError, ValueError):
+            pass                         # no position yet
+    return {'ac': near}
+
+
+def _using(name, errs):
+    if feed['said'] != name:             # one log line per change of feed, not one per poll
+        log('positions from %s%s' % (name, (' (%s)' % '; '.join(errs)) if errs else ''))
+        feed['said'] = name
+    feed['name'] = name
 
 
 def fetch():
-    """One sample of the sky. Returns (sample, feed name). Raises only when every feed failed."""
+    """One sample of the sky. Returns (sample, feed name). Raises only when every feed failed. A local receiver comes
+    first when there is one; while it doesn't answer, the hosted feeds stand in, and it is tried again every minute."""
     c = cfg()
     off = math.hypot(*to_xy(*QUERY))
     radius = int(math.ceil(max(c.get('scope_nm', 20), 25) + off + 5))
     now = time.time()
     errs = []
+    url = receiver_url(c)
+    if url and now >= feed['retry_rx']:
+        try:
+            sample = receiver_sample(http_json(url, timeout=4), math.ceil(max(c.get('scope_nm', 20), 25) + 5))
+        except urllib.error.HTTPError as e:
+            errs.append('%s HTTP %d' % (RECEIVER, e.code))
+            feed['retry_rx'] = now + 60
+        except Exception as e:
+            errs.append('%s: %s' % (RECEIVER, str(e)[:100]))
+            feed['retry_rx'] = now + 60
+        else:
+            _using(RECEIVER, errs)
+            return sample, RECEIVER
     for i, (name, url) in enumerate(FEEDS):
         if i == 0 and now < feed['retry_main']:
             continue
@@ -743,16 +911,13 @@ def fetch():
             if i == 0:
                 feed['retry_main'] = now + 60
             continue
-        if feed['said'] != name:          # one log line per change of feed, not one per poll
-            log('positions from %s%s' % (name, (' (%s)' % '; '.join(errs)) if errs else ''))
-            feed['said'] = name
-        feed['name'] = name
+        _using(name, errs)
         return sample, name
     raise RuntimeError('; '.join(errs) or 'no feed tried')
 
 
 def ingest(sample, now):
-    """Merge one adsb.fi sample into `tracks`. Lock held. A record that breaks the rules is skipped, never fatal."""
+    """Merge one sample (from whichever feed) into `tracks`. Lock held. A record that breaks the rules is skipped, never fatal."""
     for a in sample.get('ac') or []:
         try:
             _ingest_one(a, now)
@@ -792,6 +957,8 @@ def _ingest_one(a, now):
             t = tracks[hx] = {'id': hx, 'first': now, 'trail': [], 'path': [], 'min_nm': 1e9, 'elev_max': -1, 'flyover': None}
         d = math.hypot(x, y)
         el = elevation(d, alt)
+        if not a.get('t') or not a.get('r'):
+            a = with_info(a, hx, d)
         t.update(cs=cs, reg=a.get('r') or t.get('reg') or '', type=a.get('t') or t.get('type') or '',
                  desc=a.get('desc') or t.get('desc') or '', op=a.get('ownOp') or t.get('op') or '',     # (adsb.lol has no desc / ownOp)
                  kind=kind_of(a), cat=a.get('category') or '', x=x, y=y, vx=vx, vy=vy, alt=int(alt), vs=vs, gs=gs, trk=trk, last=now,
@@ -1049,7 +1216,7 @@ def poll_loop():
         except Exception as e:
             err = str(e)[:160]
             backoff = 15
-            sample = None
+            sample = src = None
             feed['said'] = None
         close = False
         try:
@@ -1084,7 +1251,10 @@ def poll_loop():
         except Exception as e:           # never let one bad poll end the polling: the sensors would freeze
             log_error('poll failed', e)
             backoff = 5
-        stop.wait(backoff or (c.get('poll_close_s', 4) if close else c.get('poll_s', 8)))
+        wait = c.get('poll_close_s', 4) if close else c.get('poll_s', 8)
+        if src == RECEIVER:              # on the local network: ask as often as the receiver updates, near enough
+            wait = min(wait, c.get('poll_receiver_s', 2))
+        stop.wait(backoff or wait)
 
 
 # ---------------------------------------------------------------- time-lapse page (www/history.html)
@@ -1357,9 +1527,9 @@ def start(build_area=None):
     except Exception as e:               # unreadable: the month's count is unknown, so spend nothing until it is fixed
         fa_used['broken'] = True
         log('aeroapi counter (aeroapi.json) unreadable, so no FlightAware lookups: fix or delete it, then reload:', e)
-    log('flightwall %s, query point %.1f,%.1f, %s, aeroapi %s' % (
+    log('flightwall %s, query point %.1f,%.1f, %s, aeroapi %s, receiver %s' % (
         VERSION, QUERY[0], QUERY[1], 'Home Assistant events' if NOTIFY else ('webhook set' if WEBHOOK else 'no webhook'),
-        'set' if AERO_KEY else 'not set'))
+        'set' if AERO_KEY else 'not set', receiver_url(cfg()) or 'none'))
     def spawn(target, *args, wait=True):
         th = threading.Thread(target=target, args=args, daemon=True, name='flightwall-' + getattr(target, '__name__', 'job'))
         if wait:
@@ -1407,7 +1577,8 @@ if __name__ == '__main__':
         sys.exit('Set FW_HOME_LAT and FW_HOME_LON (your home, in decimal degrees) in .env')
     configure(home, os.environ.get('FW_DATA', '/data'),
               aero_key=os.environ.get('FW_AEROAPI_KEY', ''), webhook=os.environ.get('FW_WEBHOOK_URL', ''),
-              config=os.environ.get('FW_CONFIG') or None)
+              config=os.environ.get('FW_CONFIG') or None,
+              overrides={'receiver_url': os.environ['FW_RECEIVER_URL'].strip()} if os.environ.get('FW_RECEIVER_URL', '').strip() else None)
     start(build_area=lambda: area.build(HOME, DATA, log=log))
     port = int(os.environ.get('FW_PORT', '8099'))
     log('page on :%d' % port)

@@ -11,7 +11,7 @@
  * The page is served by the integration through Home Assistant itself, at a secret path the card asks for over the
  * signed-in websocket connection, so it works wherever this dashboard works (https, remote access) with no extra
  * setup. Shipped with the integration, which loads it by itself: no dashboard resource to add. */
-const VERSION = '0.1.5';
+const VERSION = '0.1.6';
 
 class FlightwallCard extends HTMLElement {
   static getStubConfig() { return { view: 'map' }; }

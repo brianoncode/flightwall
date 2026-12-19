@@ -2,6 +2,7 @@
 
 DOMAIN = "flightwall"
 CONF_AEROAPI_KEY = "aeroapi_key"
+CONF_RECEIVER_URL = "receiver_url"
 CONF_TOKEN = "token"
 CONF_NEW_LINK = "new_page_link"
 SIGNAL_UPDATE = "flightwall_update"

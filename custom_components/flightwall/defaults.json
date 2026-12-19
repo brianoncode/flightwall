@@ -5,6 +5,8 @@
   "units": "imperial",
   "poll_s": 8,
   "poll_close_s": 4,
+  "receiver_url": "",
+  "poll_receiver_s": 2,
   "flyover": {
     "low": { "max_alt_ft": 15000, "min_elev_deg": 30, "max_nm": 4, "exit_elev_deg": 15 },
     "high": { "min_elev_deg": 55, "exit_elev_deg": 35 },
