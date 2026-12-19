@@ -48,7 +48,7 @@ else:
     import paths
 
 APP = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.1.3'
+VERSION = '0.1.4'
 UA = {'User-Agent': 'flightwall/%s (home flight display; github.com/mthole/flightwall)' % VERSION}
 NM_FT = 6076.12
 
@@ -1088,10 +1088,36 @@ def poll_loop():
 
 
 # ---------------------------------------------------------------- time-lapse page (www/history.html)
+LOGS = re.compile(r'^(tracks|passes)-(\d{4})-(\d{2})\.jsonl$')
+
+
+def prune_logs(now):
+    """Delete the monthly pass and track logs more than keep_months whole months old (0: keep them all). The default,
+    7, keeps everything path prediction can still use (up to 180 days) and the time-lapse's 30 days. Returns the
+    names deleted."""
+    keep = cfg().get('keep_months', 7)
+    if not isinstance(keep, int) or isinstance(keep, bool) or keep <= 0:
+        return []
+    y, m = time.gmtime(now)[:2]                      # the logs are named by UTC month
+    first = y * 12 + m - 1 - keep                    # the oldest month kept
+    gone = []
+    for n in sorted(os.listdir(DATA)):
+        g = LOGS.match(n)
+        if g and int(g.group(2)) * 12 + int(g.group(3)) - 1 < first:
+            try:
+                os.remove(os.path.join(DATA, n))
+                gone.append(n)
+            except OSError as e:
+                log('could not delete %s: %s' % (n, e))
+    if gone:
+        log('deleted logs older than %d month%s: %s' % (keep, '' if keep == 1 else 's', ', '.join(gone)))
+    return gone
+
+
 def history_loop():
     """Rebuild the packed history the time-lapse page reads: at start-up if it is missing or a day old, then every
-    night at about 03:20. history.py does it in a process of its own (a few seconds, tens of MB), so the polling
-    never waits on it."""
+    night at about 03:20, after deleting logs older than keep_months (prune_logs). history.py does it in a process of
+    its own (a few seconds, tens of MB), so the polling never waits on it."""
     import subprocess
     import sys
     out = os.path.join(DATA, 'history-data.json')
@@ -1105,6 +1131,7 @@ def history_loop():
         lt = time.localtime()
         if age > 26 * 3600 or (age > 3600 and lt.tm_hour == 3 and lt.tm_min >= 20):
             try:
+                prune_logs(time.time())
                 with open(os.path.join(DATA, '.effective-config.json'), 'w') as f:
                     json.dump(cfg(), f)
                 env = {**os.environ, 'FW_HOME_LAT': repr(HOME[0]), 'FW_HOME_LON': repr(HOME[1])}

@@ -15,6 +15,7 @@
     "kinds": ["large", "small", "light", "heli", "military", "other"]
   },
   "aeroapi": { "enabled": true, "max_per_day": 30, "max_per_month": 900, "hours": ["07:00", "22:00"], "relearn_days": 7 },
+  "keep_months": 7,
   "places": [],
   "landmarks": [],
   "airports": []

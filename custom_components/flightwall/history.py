@@ -63,6 +63,18 @@ def wrap(d):
 
 
 now = time.time()
+
+
+def logs(prefix):
+    """The monthly logs (prefix-YYYY-MM.jsonl, named by UTC month) that can hold the last --days, plus the month before
+    them: that one is read only for which way the runways were in use when the time-lapse begins. Older months are
+    never opened, so a long history costs nothing here."""
+    y, m = time.gmtime(now - a.days * 86400)[:2]
+    y, m = (y, m - 1) if m > 1 else (y - 1, 12)
+    first = '%s-%04d-%02d.jsonl' % (prefix, y, m)
+    return sorted(n for n in os.listdir(a.data_dir) if n.startswith(prefix + '-') and n.endswith('.jsonl') and n >= first)
+
+
 # A copy to share must not show where the house is. Everything is recorded relative to home, inside a circle around
 # home: so the shared copy is shifted to a public point and cut to a smaller circle around THAT point which lies
 # wholly inside the recorded one. Nothing in it is then centred on, or bounded by, the house.
@@ -76,7 +88,7 @@ if a.center:
         sys.exit('that circle is not wholly inside the recorded area: use a smaller --radius or a nearer --center')
 # aircraft type and size class, from the pass log (same callsign, nearest in time)
 seen = {}
-for name in sorted(n for n in os.listdir(a.data_dir) if n.startswith('passes-') and n.endswith('.jsonl')):
+for name in logs('passes'):
     with open(os.path.join(a.data_dir, name)) as f:
         for line in f:
             try:
@@ -127,7 +139,7 @@ last12, cur = [], 0
 raw = 0
 low_main = lambda q: main and q[3] < 2500 and math.hypot(q[1] - main[0], q[2] - main[1]) < 4.0
 low_other = lambda q: q[3] < 2000 and any(math.hypot(q[1] - s_[0], q[2] - s_[1]) < 3.0 for s_ in second)
-for name in sorted(n for n in os.listdir(a.data_dir) if n.startswith('tracks-') and n.endswith('.jsonl')):
+for name in logs('tracks'):
     with open(os.path.join(a.data_dir, name)) as f:
         for line in f:                         # (on file in the order the passes ended)
             try:
@@ -138,7 +150,7 @@ for name in sorted(n for n in os.listdir(a.data_dir) if n.startswith('tracks-') 
             if len(pts) < 8:
                 continue
             # runway direction in use, as paths.py does it: the majority of the last 12 landings and take-offs. Worked
-            # out over ALL the recorded passes, so the first day shown starts with the right answer.
+            # out from a month before the first day shown too, so that day starts with the right answer.
             if main:
                 for q in (pts[0], pts[-1]):
                     if q[3] < 1800 and math.hypot(q[1] - main[0], q[2] - main[1]) < 4.0:

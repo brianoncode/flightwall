@@ -33,13 +33,14 @@ Distances are in nautical miles (nm; 1 nm = 1.15 mi), heights in feet, angles in
 | `aeroapi.max_per_day` / `max_per_month` | `30` / `900` | Caps on lookups. At $0.005 each, 1,000 a month is the free $5. |
 | `aeroapi.hours` | `["07:00", "22:00"]` | Only look routes up between these times (local time; in Docker, set `TZ`). |
 | `aeroapi.relearn_days` | `7` | Reuse FlightAware's answer for the same flight number for this long. |
+| `keep_months` | `7` | Delete pass and track logs (below) more than this many whole months old, each night at about 03:20. Seven keeps all that path prediction and the time-lapse can use; fewer leaves path prediction less history for the runway direction that is seldom used. `0` keeps everything. |
 
 ## Files in the data folder
 
 | | |
 |---|---|
 | `passes-YYYY-MM.jsonl` | One line per aircraft that passed within 15 nm: closest approach, highest angle, type, route. `tools/analyze.py` summarises it. |
-| `tracks-YYYY-MM.jsonl` | Every pass within 22 nm, point by point, relative to home: what path prediction and the time-lapse use (about 3 MB a day). Never deleted: remove old months by hand if you need the room. |
+| `tracks-YYYY-MM.jsonl` | Every pass within 22 nm, point by point, relative to home: what path prediction and the time-lapse use (about 3 MB a day). Months older than `keep_months` are deleted. |
 | `cache.json` | Routes, airlines and FlightAware's answers, kept between restarts. |
 | `aeroapi.json` | Lookups used today and this month, saved before each lookup. If it can't be read or written, FlightAware lookups stop until it's fixed (delete it to start counting again). |
 | `area.json`, `basemap.json`, `osm.json.gz` | The area, the map, and the OpenStreetMap extract they came from. Delete `area.json` and reload the integration (restart the container) to build them again. |
