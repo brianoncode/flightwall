@@ -232,7 +232,10 @@ function legend() {
 function controls() {
   seg('mode', [['Replay', 'replay'], ['Typical day', 'day'], ['Long exposure', 'expo']], () => S.mode, (v) => { S.mode = v; $('playbox').style.display = v === 'expo' ? 'none' : ''; if (v !== 'expo') { S.playing = true; $('play').textContent = 'Pause'; } restart(); });
   seg('colour', Object.entries(COLOURS).map(([k, v]) => [v.name, k]), () => S.colour, (v) => { S.colour = v; S.hidden.clear(); restart(); });
-  seg('speed', [['5 min / s', 5], ['20 min / s', 20], ['1 h / s', 60], ['4 h / s', 240]], () => S.speed, (v) => { S.speed = v; });
+  const sp = $('speed');     // a dropdown, as six speeds don't fit on one row; it lets go of focus so Space still plays and pauses
+  sp.innerHTML = [['1 min / s', 1], ['2 min / s', 2], ['5 min / s', 5], ['20 min / s', 20], ['1 h / s', 60], ['4 h / s', 240]]
+    .map(([label, v]) => `<option value="${v}"${v === S.speed ? ' selected' : ''}>${label}</option>`).join('');
+  sp.onchange = () => { S.speed = +sp.value; sp.blur(); };
   seg('keep', [['Leave trails', true], ['Comets only', false]], () => S.keep, (v) => { S.keep = v; clearTrails(); });
   seg('zoom', [['Whole area', M.radius_nm], ['Closer in', M.radius_nm / 2]], () => S.zoom, (v) => { S.zoom = v; resize(); });
   $('play').onclick = () => { S.playing = !S.playing; $('play').textContent = S.playing ? 'Pause' : 'Play'; };
