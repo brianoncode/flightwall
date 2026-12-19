@@ -17,6 +17,8 @@ from . import server as engine
 from .const import CONF_AEROAPI_KEY, CONF_NEW_LINK, CONF_RECEIVER_URL, CONF_TOKEN, DOMAIN
 
 _KEY = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
+# (Home Assistant doesn't allow addresses in the translated text, so the examples come in as placeholders)
+_EXAMPLES = {"tar1090_example": "http://192.168.1.20/tar1090/", "piaware_example": "http://piaware.local:8080/"}
 _URL = TextSelector(TextSelectorConfig(type=TextSelectorType.URL))
 
 
@@ -69,9 +71,12 @@ class FlightwallConfigFlow(ConfigFlow, domain=DOMAIN):
                     title="Flightwall", data={CONF_TOKEN: secrets.token_urlsafe(16)}, options=v
                 )
             return self.async_show_form(
-                step_id="user", data_schema=_schema(v[CONF_AEROAPI_KEY], v[CONF_RECEIVER_URL]), errors=errors
+                step_id="user",
+                data_schema=_schema(v[CONF_AEROAPI_KEY], v[CONF_RECEIVER_URL]),
+                errors=errors,
+                description_placeholders=_EXAMPLES,
             )
-        return self.async_show_form(step_id="user", data_schema=_schema())
+        return self.async_show_form(step_id="user", data_schema=_schema(), description_placeholders=_EXAMPLES)
 
     @staticmethod
     @callback
@@ -98,4 +103,5 @@ class FlightwallOptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=_schema(o.get(CONF_AEROAPI_KEY, ""), o.get(CONF_RECEIVER_URL, ""), options=True),
             errors=errors,
+            description_placeholders=_EXAMPLES,
         )
