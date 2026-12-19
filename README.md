@@ -211,9 +211,9 @@ Flightwall → Configure (in Docker, `FW_AEROAPI_KEY` in `.env`).
   only key: anyone who has it can open the page without signing in, and the map is centred on your home. So don't
   share the address or pictures of your live map. If the address gets out, **Make a new page link** in the
   integration's options (Configure) replaces it, and open cards move to the new one within 5 minutes.
-- Everything it records stays in your config folder, under `flightwall/`. Nothing is deleted: it's about 3 MB a day
-  (1 GB a year), and it's in your Home Assistant backups. To make room, delete old `tracks-*.jsonl` and
-  `passes-*.jsonl` months: the time-lapse uses the last 30 days, and path prediction up to six months of `tracks-*`.
+- Everything it records stays in your config folder, under `flightwall/`, and is in your Home Assistant backups.
+  It's about 3 MB a day; logs more than seven months old are deleted each night, so it levels off at around 700 MB
+  (`keep_months` in [docs/configuration.md](docs/configuration.md); `0` keeps everything).
 - Without Home Assistant, the page has no login: anyone who can reach the port sees it, so keep it on your home
   network.
 
