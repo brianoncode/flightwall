@@ -33,23 +33,40 @@ const EXTRA_ACTIVITY = [
   ['#6b9be1', '#c7c160'], ['#9a87c7', '#dc9d9d'], ['#6abda9', '#b48b70'],
 ];
 let activityAirports = [], activityItems = [], activityLabels = new Map(), activityColours = CAT.slice(), activityHeads = HEAD.slice();
-function activities() {
-  const ids = new Set();
-  if (M.main_airport) ids.add(M.main_airport);
-  // Old history-data.json has no airport field; its arrivals/departures refer to the main airport.
+let knownAirports = [], preferences = null, automaticAirports = [], edited = false, saveId = 0;
+
+function discoverAirports() {
+  const counts = new Map();
   for (const tr of TR) if (tr.role === 0 || tr.role === 1) {
+    // Legacy history files attribute all arrivals and departures to the main airport.
     tr.airport = tr.airport || M.main_airport || (M.airports[0] || {}).id || 'the airport';
-    ids.add(tr.airport);
+    counts.set(tr.airport, (counts.get(tr.airport) || 0) + (tr.kind === 0 ? 1 : 0));
   }
-  activityAirports = [...ids].sort((a, b) => (b === M.main_airport) - (a === M.main_airport) || a.localeCompare(b))
-    .map((id, i) => ({ id, land: i === 0 ? 0 : 2 * i + 2, takeoff: i === 0 ? 1 : 2 * i + 3 }));
-  const byId = new Map(activityAirports.map((ap) => [ap.id, ap]));
+  const ids = new Set([...M.airports.map(ap => ap.id), ...counts.keys()]);
+  if (M.main_airport) ids.add(M.main_airport);
+  knownAirports = [...ids].sort((a, b) => (b === M.main_airport) - (a === M.main_airport) ||
+    (counts.get(b) || 0) - (counts.get(a) || 0) || a.localeCompare(b));
+  // Only airliner-size traffic contributes to the ranking, not training circuits,
+  // helicopters or small planes. Always retain the primary airport if known.
+  automaticAirports = [...(M.main_airport ? [M.main_airport] : []),
+    ...knownAirports.filter(id => id !== M.main_airport && counts.get(id) > 0).slice(0, 2)];
+}
+function featuredAirports() {
+  return preferences === null ? automaticAirports : knownAirports.filter(id => preferences.includes(id));
+}
+function activities() {
+  const selected = featuredAirports();
+  const ids = [...selected];
+  if (TR.some(tr => (tr.role === 0 || tr.role === 1) && !selected.includes(tr.airport))) ids.push(null);
+  activityAirports = ids.map((id, i) => ({ id, land: i === 0 ? 0 : 2 * i + 2, takeoff: i === 0 ? 1 : 2 * i + 3 }));
+  const byId = new Map(activityAirports.map(ap => [ap.id, ap]));
   activityItems = [];
   activityColours = CAT.slice(); activityHeads = HEAD.slice();
   for (const [i, ap] of activityAirports.entries()) {
-    activityItems.push(['Landing at ' + ap.id, ap.land], ['Taking off from ' + ap.id, ap.takeoff]);
-    if (i > 0) {
-      const pair = EXTRA_ACTIVITY[(i - 1) % EXTRA_ACTIVITY.length];
+    const name = ap.id === null ? 'other airports' : ap.id;
+    activityItems.push(['Landing at ' + name, ap.land], ['Taking off from ' + name, ap.takeoff]);
+    if (ap.id === null || i > 0) {
+      const pair = ap.id === null ? ['#8896ad', '#b6a79a'] : EXTRA_ACTIVITY[(i - 1) % EXTRA_ACTIVITY.length];
       for (const [j, k] of [ap.land, ap.takeoff].entries()) {
         activityColours[k] = pair[j]; activityHeads[k] = pair[j];
       }
@@ -58,9 +75,57 @@ function activities() {
   activityItems.push(['Local flying', 2], ['Passing through', 3]);
   activityLabels = new Map(activityItems.map(([label, k]) => [k, label]));
   for (const tr of TR) {
-    const ap = byId.get(tr.airport);
+    const ap = byId.get(tr.airport) || byId.get(null);
     tr.activity = tr.role === 0 && ap ? ap.land : tr.role === 1 && ap ? ap.takeoff : tr.role;
   }
+}
+function validPreferences(value) {
+  return value === null || (Array.isArray(value) && value.length <= 32 &&
+    value.every(id => typeof id === 'string' && id.length <= 64));
+}
+function applyPreferences(value) {
+  preferences = value;
+  activities();
+  if (S.colour === 'role') S.hidden.clear(); // category slots can change
+  airportControls(); table(); restart();
+}
+function airportControls() {
+  const selected = featuredAirports(), el = $('airportchoices');
+  el.innerHTML = '';
+  $('airportmode').textContent = preferences === null ? 'Automatic' : 'Custom';
+  $('airportreset').disabled = preferences === null;
+  $('airportreset').onclick = () => changePreferences(null);
+  for (const id of knownAirports) {
+    const b = document.createElement('button');
+    b.textContent = id;
+    b.setAttribute('aria-pressed', String(selected.includes(id)));
+    b.onclick = () => changePreferences(selected.includes(id) ?
+      selected.filter(x => x !== id) : [...selected, id]);
+    el.appendChild(b);
+  }
+}
+function changePreferences(value) {
+  edited = true;
+  applyPreferences(value);
+  if (window.parent && window.parent !== window) {
+    $('airportstatus').textContent = 'Saving…';
+    window.parent.postMessage({ type: 'flightwall/preferences/save', value, id: ++saveId }, window.location.origin);
+  } else $('airportstatus').textContent = 'For this view only';
+}
+function connectPreferences() {
+  if (!window.parent || window.parent === window) return;
+  addEventListener('message', e => {
+    if (e.origin !== window.location.origin || e.source !== window.parent || !e.data) return;
+    const { type, value, ok, id } = e.data;
+    if (type === 'flightwall/preferences/load' && !edited) {
+      if (ok && validPreferences(value)) applyPreferences(value);
+      else $('airportstatus').textContent = 'Saved preferences unavailable';
+    }
+    if (type === 'flightwall/preferences/saved' && id === saveId) {
+      $('airportstatus').textContent = ok ? 'Saved to your account' : 'Could not save preferences';
+    }
+  });
+  window.parent.postMessage({ type: 'flightwall/preferences/get' }, window.location.origin);
 }
 const S = { mode: 'replay', colour: 'role', hidden: new Set(), speed: 20, playing: true, keep: true, t: 0, tod: 0, zoom: 22, expo: null, heads: [], w: 0, h: 0, dpr: 1, cx: 0, cy: 0, k: 1 };
 
@@ -95,7 +160,7 @@ async function load() {
     return { t0: r[0], off: r[1], n: r[2], kind: r[3], role: r[4], flow: r[5], cs: r[6], type: r[7], dest: r[8], airport: r[9], dur: T[r[1] + r[2] - 1],
       tod: d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() };
   });
-  activities();
+  discoverAirports(); activities();
   const d0 = new Date(TR[0].t0 * 1000); d0.setHours(0, 0, 0, 0);
   const end = TR.reduce((m, tr) => Math.max(m, tr.t0 + tr.dur), 0);      // (the last to start is not always the last to land)
   const d1 = new Date(end * 1000); d1.setHours(24, 0, 0, 0);
@@ -288,7 +353,7 @@ function table() {
     if (!rows.has(key)) rows.set(key, { d, n: 0, r: new Map(), h: new Array(24).fill(0) });
     const r = rows.get(key); r.n++; r.r.set(tr.activity, (r.r.get(tr.activity) || 0) + 1); r.h[d.getHours()]++;
   }
-  const airports = activityAirports.map((ap) => `<th>${esc(ap.id)}<br>Land</th><th>${esc(ap.id)}<br>Take off</th>`).join('');
+  const airports = activityAirports.map((ap) => `<th>${esc(ap.id === null ? 'Other airports' : ap.id)}<br>Land</th><th>${esc(ap.id === null ? 'Other airports' : ap.id)}<br>Take off</th>`).join('');
   let html = `<table><thead><tr><th>Day</th><th>All</th>${airports}<th>Local</th><th>Through</th><th>Peak</th></tr></thead><tbody>`;
   for (const r of rows.values()) {
     const bh = r.h.indexOf(Math.max(...r.h)), counts = activityItems.map(([, k]) => `<td>${fmt(r.r.get(k) || 0)}</td>`).join('');
@@ -361,13 +426,13 @@ function pointer() {
     let best = null, bd = 18;
     for (const h of S.heads) { const dd = Math.hypot(h[0] - e.offsetX, h[1] - e.offsetY); if (dd < bd) { bd = dd; best = h; } }
     if (!best || S.mode === 'expo') { tip(null); return; }
-    const tr = best[2]; tip(`<b>${esc(tr.cs) || 'No callsign'}</b>${tr.type ? ' · ' + esc(tr.type) : ''}<br>${altText(best[3] * 25)} · ${esc(activityLabels.get(tr.activity))}${tr.dest && tr.role !== 0 ? '<br>to ' + esc(tr.dest) : ''}`, e.clientX, e.clientY);
+    const tr = best[2]; tip(`<b>${esc(tr.cs) || 'No callsign'}</b>${tr.type ? ' · ' + esc(tr.type) : ''}<br>${altText(best[3] * 25)} · ${esc(tr.role === 0 ? 'Landing at ' + tr.airport : tr.role === 1 ? 'Taking off from ' + tr.airport : activityLabels.get(tr.activity))}${tr.dest && tr.role !== 0 ? '<br>to ' + esc(tr.dest) : ''}`, e.clientX, e.clientY);
   };
   top.onpointerleave = () => tip(null);
 }
 
 if (await load() !== false) {
-  controls(); table(); pointer(); addEventListener('resize', resize);
+  controls(); airportControls(); table(); pointer(); connectPreferences(); addEventListener('resize', resize);
   if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
   resize(); requestAnimationFrame(frame);
 }
