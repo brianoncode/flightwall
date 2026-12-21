@@ -6,12 +6,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const www = path.join(__dirname, '../custom_components/flightwall/www');
-function fixture(legacy = false, noMain = false) {
+function fixture(legacy = false, noMain = false, extra = []) {
   const t0 = Date.UTC(2026, 0, 10, 12) / 1000;
   const roles = legacy ? [[0, 'SFO'], [1, 'SFO'], [2, null], [3, null]] :
     [[0, 'SFO'], [1, 'SFO'], [0, 'OAK'], [1, 'OAK'], [2, null], [3, null]];
-  const rows = noMain ? roles.filter(([, airport]) => airport !== 'SFO') : roles;
-  const tracks = rows.map(([role, airport], i) => [t0 + i * 60, 2 * i, 2, 0, role, 1, 'TEST' + i, 'B738', '', ...(legacy ? [] : [airport])]);
+  const rows = [...(noMain ? roles.filter(([, airport]) => airport !== 'SFO') : roles), ...extra];
+  const tracks = rows.map(([role, airport, kind = 0], i) => [t0 + i * 60, 2 * i, 2, kind, role, 1, 'TEST' + i, 'B738', '', ...(legacy ? [] : [airport])]);
   const n = tracks.length * 2, bin = Buffer.alloc(4 + 8 * n);
   bin.writeUInt32LE(n, 0);
   for (let i = 0; i < n; i++) {
@@ -47,14 +47,16 @@ class Element {
 }
 
 let sequence = 0;
-async function loadPage(data) {
+async function loadPage(data, embedded = false) {
+  const messages = [], listeners = {}, parent = { postMessage: (msg, origin) => messages.push({ msg, origin }) };
+  const origin = "https://ha.example";
   const elements = new Map(), el = id => {
     if (!elements.has(id)) elements.set(id, new Element());
     return elements.get(id);
   };
   Object.assign(globalThis, {
     document: { getElementById: el, createElement: () => new Element(), body: new Element() },
-    window: { devicePixelRatio: 1 }, addEventListener() {}, requestAnimationFrame() {},
+    window: { devicePixelRatio: 1, ...(embedded ? { parent, location: { origin } } : {}) }, addEventListener(type, fn) { listeners[type] = fn; }, requestAnimationFrame() {},
     innerWidth: 1100, innerHeight: 800, Path2D: class {},
     fetch: async url => url.startsWith('./history-data.json') ? { ok: true, json: async () => data.meta } :
       url.startsWith('./history-data.bin') ? { arrayBuffer: async () => Uint8Array.from(data.bin).buffer } :
@@ -67,7 +69,7 @@ async function loadPage(data) {
   const labels = () => buttons().map(b => b.innerHTML.replace(/<[^>]*>/g, ''));
   const click = (id, label) => el(id).children.find(b => b.textContent === label).onclick();
   const daily = () => [...el('table').innerHTML.matchAll(/<td>(.*?)<\/td>/g)].map(m => m[1]).slice(1, -1);
-  return { view, el, buttons, labels, click, daily };
+  return { view, el, buttons, labels, click, daily, messages, receive: (data, source = parent, from = origin) => listeners.message({ data, source, origin: from }) };
 }
 
 test('separate airport legend, daily totals, colours, filters, and hover labels', async () => {
@@ -115,4 +117,43 @@ test('airport labels from configuration are escaped in the legend and day table'
   assert.ok(buttons().some(b => b.innerHTML.includes('Landing at &lt;img src=x&gt;')));
   assert.match(el('table').innerHTML, /&lt;img src=x&gt;<br>Land/);
   assert.doesNotMatch(el('table').innerHTML, /<img src=x>/);
+});
+
+test('automatic selection uses large-aircraft traffic, groups smaller airports and preserves totals', async () => {
+  const data = fixture(false, false, [[0, 'HWD', 1], [1, 'HWD', 1], [0, 'HWD', 1], [1, 'SQL', 0]]);
+  const { view, el, labels, click, daily } = await loadPage(data);
+  assert.ok(labels().includes('Landing at other airports2'));
+  assert.ok(labels().includes('Taking off from other airports1'));
+  assert.ok(labels().includes('Taking off from SQL1'));
+  assert.equal(labels().some(l => l.includes('HWD')), false);
+  assert.equal(daily()[0], '10');
+  assert.equal(daily().slice(1).reduce((n, v) => n + Number(v), 0), 10);
+  click('airportchoices', 'HWD');
+  assert.ok(labels().includes('Landing at HWD2'));
+  assert.equal(labels().some(l => l.includes('other airports')), false);
+  assert.equal(el('airportmode').textContent, 'Custom');
+  click('airportchoices', 'HWD');
+  click('mode', 'Long exposure');
+  const tr = view.expo.list.find(tr => tr.airport === 'HWD');
+  view.mode = 'replay'; view.heads = [[50, 50, tr, 100]];
+  el('labels').onpointermove({ offsetX: 50, offsetY: 50, clientX: 50, clientY: 50 });
+  assert.match(el('tip').innerHTML, /at HWD|from HWD/);
+  el('airportreset').onclick();
+  assert.equal(el('airportmode').textContent, 'Automatic');
+});
+
+test('authenticated parent preferences hydrate, save, reset, and ignore unrelated origins', async () => {
+  const { el, labels, click, messages, receive } = await loadPage(fixture(), true);
+  assert.equal(messages[0].msg.type, 'flightwall/preferences/get');
+  receive({ type: 'flightwall/preferences/load', ok: true, value: [] }, {}, 'https://untrusted.example');
+  assert.ok(labels().some(l => l.includes('SFO')));
+  receive({ type: 'flightwall/preferences/load', ok: true, value: [] });
+  assert.ok(labels().includes('Landing at other airports2'));
+  click('airportchoices', 'OAK');
+  assert.deepEqual(messages.at(-1).msg.value, ['OAK']);
+  receive({ type: 'flightwall/preferences/saved', id: messages.at(-1).msg.id, ok: true });
+  assert.equal(el('airportstatus').textContent, 'Saved to your account');
+  el('airportreset').onclick();
+  assert.equal(messages.at(-1).msg.value, null);
+  assert.ok(labels().some(l => l.includes('SFO')));
 });
