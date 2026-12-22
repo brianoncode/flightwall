@@ -6,6 +6,7 @@
  *   kiosk: true                   wall tablet: a tap fires flightwall_dismiss (the blueprint sends the tablet back to
  *                                 its home view) instead of stepping to the next aircraft. On by itself in Kiosk Satellite.
  *   compass: { mode: fixed, heading: 90 }   flyover dial relative to a fixed true-north viewing direction
+ *   compass: { mode: auto, declination: 13 }   use the device compass (optional magnetic correction)
  *   aspect_ratio: 16/10           when not in a panel view (a panel view fills the screen)
  *   page: history                 the time-lapse page instead of the live board
  *
@@ -21,10 +22,14 @@ class FlightwallCard extends HTMLElement {
     if (c.view && !['map', 'dome', 'scope'].includes(c.view)) throw new Error('view must be map, dome or scope');
     const compass = c.compass;
     if (compass !== undefined && (!compass || typeof compass !== 'object' || Array.isArray(compass) ||
-        !['north', 'fixed'].includes(compass.mode))) throw new Error('compass.mode must be north or fixed');
-    if (compass && compass.mode === 'fixed' &&
+        !['north', 'fixed', 'auto'].includes(compass.mode))) throw new Error('compass.mode must be north, fixed or auto');
+    if (compass && (compass.mode === 'fixed' || (compass.mode === 'auto' && compass.heading !== undefined)) &&
         (!Number.isFinite(compass.heading) || compass.heading < 0 || compass.heading >= 360)) {
       throw new Error('compass.heading must be a number from 0 to less than 360 degrees');
+    }
+    if (compass && compass.mode === 'auto' && compass.declination !== undefined &&
+        (!Number.isFinite(compass.declination) || Math.abs(compass.declination) > 180)) {
+      throw new Error('compass.declination must be a number between -180 and 180 degrees');
     }
     const old = this._c ? JSON.stringify(this._c) : null;
     this._c = { ...(c || {}) };
@@ -53,7 +58,7 @@ class FlightwallCard extends HTMLElement {
       iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
       .m{position:absolute;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;color:#9aa3b0;font:16px/1.45 var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
       .off iframe{display:none}.off .m{display:flex}</style>
-      <ha-card><iframe title="Flights overhead" allow="fullscreen"></iframe><div class="m"></div></ha-card>`;
+      <ha-card><iframe title="Flights overhead" allow="fullscreen; accelerometer; gyroscope; magnetometer"></iframe><div class="m"></div></ha-card>`;
     this._card = this.shadowRoot.querySelector('ha-card');
     this._size();
     this._load();
@@ -102,6 +107,11 @@ class FlightwallCard extends HTMLElement {
     if (c.view === 'scope') q.set('tier', 'scope');
     if (c.zoom) q.set('zoom', String(c.zoom));
     if (c.page !== 'history' && c.compass && c.compass.mode === 'fixed') q.set('compass_heading', String(c.compass.heading));
+    if (c.page !== 'history' && c.compass && c.compass.mode === 'auto') {
+      q.set('compass_mode', 'auto');
+      if (c.compass.heading !== undefined) q.set('compass_heading', String(c.compass.heading));
+      if (c.compass.declination !== undefined) q.set('compass_declination', String(c.compass.declination));
+    }
     if (c.kiosk || (c.kiosk !== false && window.kioskSatellite)) q.set('kiosk', '1');
     const url = r.url + (c.page === 'history' ? 'history.html' : '') + (q.toString() ? '?' + q : '');
     if (url !== this._url) { this._url = url; this.shadowRoot.querySelector('iframe').src = url; }

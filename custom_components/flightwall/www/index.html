@@ -14,11 +14,12 @@
   // ?zoom=20                                            map radius in nautical miles (default: config map_nm, 12)
   // ?kiosk=1                                            on the wall tablet: a tap sends the tablet back to the hub
   // ?compass_heading=90                                 flyover compass relative to a viewer facing east
+  // ?compass_mode=auto&compass_declination=13            opt-in device compass (heading becomes the fallback)
   // ?quiet=dome                                         quiet tier as the sky dome instead of the map
   // __BUILD__ is filled in by the server (a fingerprint of this folder). It is on the module's address so a browser
   // that caches hard still gets the new code, and board.js reloads the page when the server's fingerprint moves on.
   const BUILD = '__BUILD__', q = new URLSearchParams(location.search);
   const { FlightBoard } = await import('./board.js?v=' + BUILD);
-  window.wall = new FlightBoard(document.getElementById('host'), { api: new URL('.', location.href).href.replace(/\/$/, ''), build: BUILD, demo: q.get('demo'), tier: q.get('tier'), quiet: q.get('quiet'), zoom: q.get('zoom'), kiosk: q.get('kiosk'), compassHeading: q.get('compass_heading') });
+  window.wall = new FlightBoard(document.getElementById('host'), { api: new URL('.', location.href).href.replace(/\/$/, ''), build: BUILD, demo: q.get('demo'), tier: q.get('tier'), quiet: q.get('quiet'), zoom: q.get('zoom'), kiosk: q.get('kiosk'), compassHeading: q.get('compass_heading'), compassMode: q.get('compass_mode'), compassDeclination: q.get('compass_declination') });
 </script>
 </html>

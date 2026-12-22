@@ -70,12 +70,16 @@ function card() {
 
 test('card validates fixed mode and numeric heading', () => {
   const { instance } = card();
-  for (const compass of [null, {}, 'fixed', { mode: 'auto' }, { mode: 'fixed' },
+  for (const compass of [null, {}, 'fixed', { mode: 'invalid' }, { mode: 'fixed' },
       { mode: 'fixed', heading: '90' }, { mode: 'fixed', heading: -1 },
       { mode: 'fixed', heading: 360 }, { mode: 'fixed', heading: Infinity }]) {
     assert.throws(() => instance.setConfig({ compass }), /compass\./);
   }
   assert.doesNotThrow(() => instance.setConfig({ compass: { mode: 'fixed', heading: 0 } }));
+  assert.doesNotThrow(() => instance.setConfig({ compass: { mode: 'auto' } }));
+  for (const compass of [{ mode: 'auto', heading: -1 }, { mode: 'auto', declination: '13' }, { mode: 'auto', declination: 181 }]) {
+    assert.throws(() => instance.setConfig({ compass }), /compass\./);
+  }
 });
 
 test('card sends a fixed heading only to the live view; north/default/history stay unchanged', async () => {
@@ -85,11 +89,91 @@ test('card sends a fixed heading only to the live view; north/default/history st
     [{ compass: { mode: 'fixed', heading: 0 } }, '/flightwall/test-token/?compass_heading=0'],
     [{ view: 'dome', kiosk: true, zoom: 12, compass: { mode: 'fixed', heading: 90.5 } },
       '/flightwall/test-token/?quiet=dome&zoom=12&compass_heading=90.5&kiosk=1'],
-    [{ page: 'history', compass: { mode: 'fixed', heading: 180 } }, '/flightwall/test-token/history.html']
+    [{ page: 'history', compass: { mode: 'fixed', heading: 180 } }, '/flightwall/test-token/history.html'],
+    [{ compass: { mode: 'auto', heading: 44, declination: 12.8 } }, '/flightwall/test-token/?compass_mode=auto&compass_heading=44&compass_declination=12.8'],
+    [{ compass: { mode: 'auto' } }, '/flightwall/test-token/?compass_mode=auto'],
+    [{ page: 'history', compass: { mode: 'auto' } }, '/flightwall/test-token/history.html']
   ]) {
     const { instance, iframe } = card();
     instance.setConfig(config);
     await instance._load();
     assert.equal(iframe.src, expected);
+  }
+});
+
+test('absolute orientation handles flat and upright portrait and screen rotation', async () => {
+  const { orientationHeading } = await board;
+  const event = (alpha, beta = 0, gamma = 0) => ({ absolute: true, alpha, beta, gamma });
+  for (const [input, rotation, expected] of [
+    [event(0), 0, 0], [event(270), 0, 90], [event(90), 0, 270],
+    [event(90), 90, 0], [event(0, 90), 0, 0],
+    [event(270, 90), 0, 90], [event(0, 0, 90), 90, 270],
+  ]) assert.ok(Math.abs(((orientationHeading(input, rotation) - expected + 540) % 360) - 180) < 0.001);
+  assert.equal(orientationHeading({ alpha: 0, beta: 0, gamma: 0 }), null);
+  assert.equal(orientationHeading({ absolute: true, alpha: null, beta: 0, gamma: 0 }), null);
+});
+
+test('WebKit magnetic heading applies correction and rejects invalid readings', async () => {
+  const { orientationHeading } = await board;
+  assert.equal(orientationHeading({ webkitCompassHeading: 31 }, 0, 13), 44);
+  assert.equal(orientationHeading({ webkitCompassHeading: 355 }, 0, 13), 8);
+  assert.equal(orientationHeading({ webkitCompassHeading: 270 }, 90), 0);
+  assert.equal(orientationHeading({ webkitCompassHeading: -1 }), null);
+  assert.equal(orientationHeading({ webkitCompassHeading: 31, webkitCompassAccuracy: -1 }), null);
+  assert.equal(orientationHeading({ webkitCompassHeading: 31, webkitCompassAccuracy: 50 }), null);
+});
+
+test('auto waits for permission, follows readings, falls back and cleans up', async () => {
+  const { FlightBoard } = await board;
+  const handlers = new Map(), docHandlers = new Map();
+  const elements = [];
+  const makeElement = () => ({
+    handlers: {}, setAttribute() {}, remove() { this.removed = true; },
+    addEventListener(name, cb) { this.handlers[name] = cb; }
+  });
+  const oldWindow = global.window, oldDocument = global.document;
+  let permission = 'granted';
+  const w = {
+    isSecureContext: true, screen: { orientation: { angle: 0 } },
+    DeviceOrientationEvent: { requestPermission: async absolute => { assert.equal(absolute, true); return permission; } },
+    addEventListener: (k, v) => handlers.set(k, v), removeEventListener: k => handlers.delete(k)
+  };
+  global.window = w;
+  global.document = {
+    hidden: false, createElement: makeElement,
+    addEventListener: (k, v) => docHandlers.set(k, v), removeEventListener: k => docHandlers.delete(k)
+  };
+  const x = Object.create(FlightBoard.prototype);
+  x.root = { append: (...children) => elements.push(...children) };
+  x.compassHeading = x.compassFallback = 44; x.compassDeclination = 13;
+  x._refreshCompass = () => {};
+  try {
+    x._startCompass();
+    const [status, button] = elements;
+    assert.equal(button.hidden, false);
+    assert.equal(handlers.size, 0);
+    await button.handlers.click({ stopPropagation() {} });
+    assert.equal(button.hidden, true);
+    handlers.get('deviceorientation')({ webkitCompassHeading: 340 });
+    assert.equal(x.compassHeading, 353);
+    handlers.get('deviceorientation')({ webkitCompassHeading: 350 });
+    x._stepCompass();
+    assert.equal(x.compassHeading, 357.5);
+    handlers.get('deviceorientation')({ webkitCompassHeading: -1 });
+    assert.equal(x.compassHeading, 44);
+    assert.match(status.textContent, /unavailable.*fixed heading/);
+    x._stopCompass();
+    assert.equal(handlers.size, 0); assert.equal(docHandlers.size, 0);
+    assert.ok(elements.every(e => e.removed));
+    permission = 'denied'; elements.length = 0;
+    x._startCompass();
+    await elements[1].handlers.click({ stopPropagation() {} });
+    assert.match(elements[0].textContent, /permission denied/);
+    assert.equal(x.compassHeading, 44);
+    assert.equal(handlers.size, 0);
+    x._stopCompass();
+  } finally {
+    if (x._stopCompass) x._stopCompass();
+    global.window = oldWindow; global.document = oldDocument;
   }
 });

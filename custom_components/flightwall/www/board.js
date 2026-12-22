@@ -43,6 +43,27 @@ export function parseCompassHeading(value) {
   return Number.isFinite(heading) && heading >= 0 && heading < 360 ? heading : null;
 }
 export const compassBearing = (bearing, heading) => heading === null ? bearing : ((bearing - heading + 540) % 360) - 180;
+const wrap = (angle) => ((angle % 360) + 360) % 360;
+export function orientationHeading(event, screenAngle = 0, declination = 0) {
+  const { alpha, beta, gamma, webkitCompassHeading, webkitCompassAccuracy } = event;
+  const flat = !Number.isFinite(beta) || !Number.isFinite(gamma) ||
+    Math.abs(Math.cos(beta * Math.PI / 180) * Math.cos(gamma * Math.PI / 180)) > Math.SQRT1_2;
+  // Safari reports magnetic heading even when its Euler angles are relative.
+  if (Number.isFinite(webkitCompassHeading)) {
+    if (webkitCompassHeading < 0 || webkitCompassHeading > 360 ||
+        (Number.isFinite(webkitCompassAccuracy) && (webkitCompassAccuracy < 0 || webkitCompassAccuracy > 45))) return null;
+    return wrap(webkitCompassHeading + (flat ? screenAngle : 0) + declination);
+  }
+  if (!event.absolute || ![alpha, beta, gamma].every(Number.isFinite)) return null;
+  // W3C device-to-earth rotation Z(alpha) X(beta) Y(gamma): use the screen's
+  // top edge when flat and the outward camera direction when held upright.
+  const [a, b, g, t] = [alpha, beta, gamma, screenAngle].map(d => d * Math.PI / 180);
+  const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+  const x = flat ? Math.sin(t) : 0, y = flat ? Math.cos(t) : 0, z = flat ? 0 : -1;
+  const east = (ca * cg - sa * sb * sg) * x - sa * cb * y + (ca * sg + sa * sb * cg) * z;
+  const north = (sa * cg + ca * sb * sg) * x + ca * cb * y + (sa * sg - ca * sb * cg) * z;
+  return Math.hypot(east, north) < 0.1 ? null : wrap(Math.atan2(east, north) * 180 / Math.PI);
+}
 const altColor = (a) => (a.kind === 'military' ? '#ff6b6b' : a.alt < 10000 ? '#ffcf5a' : a.alt < 25000 ? '#7ee0a2' : '#7cc0ff');
 const howHigh = (el) => (el >= 78 ? 'straight up' : el >= 55 ? 'nearly overhead' : el >= 30 ? 'halfway up the sky' : el >= 12 ? 'low over the trees' : 'low on the horizon');
 // Units: imperial, or metric when the server says so (Home Assistant's unit system, or "units" in config.json)
@@ -61,6 +82,8 @@ const CSS = `
 @font-face { font-family: BC; font-weight: 600; src: url('BASEBarlowCondensed-SemiBold.ttf'); }
 @font-face { font-family: BC; font-weight: 800; src: url('BASEBarlowCondensed-ExtraBold.ttf'); }
 .fb { position: absolute; inset: 0; overflow: hidden; background: #04060a; color: #e8eaed; font-family: BC, 'Roboto Condensed', 'Arial Narrow', sans-serif; user-select: none; -webkit-user-select: none; }
+.fb .compass-status { position: absolute; bottom: 8px; right: 8px; z-index: 2; font: 14px system-ui, sans-serif; color: #b9c3d2; background: #141518; border-radius: 6px; padding: 6px 10px; }
+.fb button.compass-status { cursor: pointer; border: 1px solid #8793a5; color: #f2c230; }
 .fb .stage { position: absolute; left: 0; top: 0; width: 1600px; height: 1000px; transform-origin: 0 0; }
 .fb .tier { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .35s, visibility 0s .35s; }
 .fb .tier.on { opacity: 1; visibility: visible; transition: opacity .35s; }
@@ -124,6 +147,10 @@ export class FlightBoard {
     this.api = (opts.api || '').replace(/\/$/, ''); this.demo = opts.demo || null; this.forceTier = opts.tier || null;
     this.quiet = opts.quiet === 'dome' ? 'dome' : 'map'; this.base = null; this.statKey = ''; this.zoom = +opts.zoom || null; this.build = opts.build || null; this.kiosk = !!opts.kiosk; this.rot = []; this.lastIdx = 0;
     this.compassHeading = parseCompassHeading(opts.compassHeading);
+    this.compassAuto = opts.compassMode === 'auto';
+    this.compassFallback = this.compassHeading;
+    const declination = Number(opts.compassDeclination);
+    this.compassDeclination = Number.isFinite(declination) && Math.abs(declination) <= 180 ? declination : 0;
     this.acs = new Map(); this.curId = null; this.trailId = null; this.spot = null; this.lastFrame = 0;
     this.state = null; this.got = 0; this.failed = 0; this.idx = 0; this.cycleAt = performance.now(); this.tier = null; this.flapKey = null;
     const st = document.createElement('style'); st.textContent = CSS.replace(/BASE/g, this.api ? this.api + '/' : ''); document.head.appendChild(st);
@@ -148,12 +175,116 @@ export class FlightBoard {
       if (this.kiosk) { fetch(this.api + '/api/dismiss', { method: 'POST' }).catch(() => {}); return; }
       this.idx++; this.cycleAt = performance.now(); this.draw();
     });
+    if (this.compassAuto) this._startCompass();
     this.draw(); this._poll();
     this._timer = setInterval(() => this._tick(), 1000);
     this._loop = setInterval(() => this._frame(), 1000 / FPS);       // slow, steady glide; see _frame
   }
 
-  destroy() { clearInterval(this._timer); clearInterval(this._loop); clearTimeout(this._pollT); removeEventListener('resize', this._fit); }
+  destroy() {
+    clearInterval(this._timer); clearInterval(this._loop); clearTimeout(this._pollT); removeEventListener('resize', this._fit);
+    if (this._stopCompass) this._stopCompass();
+  }
+
+  _startCompass() {
+    const Orientation = window.DeviceOrientationEvent;
+    const status = document.createElement('div'), button = document.createElement('button');
+    status.className = button.className = 'compass-status';
+    status.setAttribute('role', 'status'); button.type = 'button'; button.textContent = 'Enable compass';
+    this.root.append(status, button);
+    const fallback = this.compassFallback === null ? 'north-up' : 'fixed heading';
+    let listening = false, stopped = false, timeout, lastEvent = null, target = null;
+    const message = (text, showButton = false) => {
+      status.hidden = showButton || !text; status.textContent = text || '';
+      button.hidden = !showButton;
+    };
+    const reset = (text) => {
+      target = null; lastEvent = null; this.compassHeading = this.compassFallback;
+      message(text + ' · ' + fallback);
+      this._refreshCompass();
+    };
+    const wait = () => {
+      clearTimeout(timeout);
+      message('Waiting for compass · ' + fallback);
+      timeout = setTimeout(() => reset('Compass unavailable'), 5000);
+    };
+    const read = (event) => {
+      if (document.hidden) return;
+      // Ignore arbitrary gyro events even when dispatched alongside absolute ones.
+      if (!event.absolute && !Number.isFinite(event.webkitCompassHeading)) return;
+      const angle = Number.isFinite(window.screen.orientation && window.screen.orientation.angle) ?
+        window.screen.orientation.angle : Number(window.orientation) || 0;
+      const heading = orientationHeading(event, angle, this.compassDeclination);
+      if (heading === null) { reset('Compass unavailable'); return; }
+      clearTimeout(timeout); lastEvent = event;
+      const first = target === null;
+      if (first) this.compassHeading = heading;
+      target = heading;
+      if (first) { message(''); this._refreshCompass(); }
+    };
+    const rotate = () => { if (lastEvent) read(lastEvent); };
+    const visibility = () => {
+      if (document.hidden) { clearTimeout(timeout); reset('Compass paused'); }
+      else if (listening) wait();
+    };
+    const screenOrientation = window.screen.orientation;
+    const listen = () => {
+      if (stopped || listening) return;
+      listening = true; wait();
+      window.addEventListener('deviceorientationabsolute', read);
+      window.addEventListener('deviceorientation', read);
+      window.addEventListener('orientationchange', rotate);
+      if (screenOrientation && screenOrientation.addEventListener) screenOrientation.addEventListener('change', rotate);
+      document.addEventListener('visibilitychange', visibility);
+    };
+    this._stepCompass = () => {
+      if (target === null || document.hidden) return;
+      const delta = compassBearing(target, this.compassHeading);
+      if (Math.abs(delta) < 0.15) return;
+      this.compassHeading = wrap(this.compassHeading + delta * 0.45);
+      this._refreshCompass();
+    };
+    this._stopCompass = () => {
+      stopped = true; clearTimeout(timeout);
+      window.removeEventListener('deviceorientationabsolute', read);
+      window.removeEventListener('deviceorientation', read);
+      window.removeEventListener('orientationchange', rotate);
+      if (screenOrientation && screenOrientation.removeEventListener) screenOrientation.removeEventListener('change', rotate);
+      document.removeEventListener('visibilitychange', visibility);
+      button.remove(); status.remove();
+    };
+    status.addEventListener('click', (e) => e.stopPropagation());
+    button.addEventListener('click', async (e) => {
+      e.stopPropagation(); button.disabled = true;
+      try {
+        if (await Orientation.requestPermission(true) === 'granted') listen();
+        else if (!stopped) reset('Compass permission denied');
+      } catch (err) { if (!stopped) reset('Compass permission unavailable'); }
+      finally { button.disabled = false; }
+    });
+    if (!window.isSecureContext) reset('Compass requires HTTPS');
+    else if (!Orientation) reset('Compass unsupported');
+    else if (typeof Orientation.requestPermission === 'function') message('', true);
+    else listen();
+  }
+
+  _refreshCompass() {
+    if (this.tier !== 'flap' || !this._flapAircraft) return;
+    this._drawCompass(this._flapAircraft.brg);
+  }
+
+  _drawCompass(bearing) {
+    const relative = this.compassHeading !== null;
+    const label = this.flap.querySelector('.compass-label');
+    const text = relative ? 'AHEAD' : 'N';
+    if (label.textContent !== text) {
+      label.textContent = text;
+      label.setAttribute('y', relative ? '-96' : '-66');
+      label.setAttribute('font-size', relative ? '19' : '30');
+      this.flap.querySelector('.compass-north-tick').setAttribute('visibility', relative ? 'hidden' : 'visible');
+    }
+    this.flap.querySelector('.needle').setAttribute('transform', `rotate(${Math.round(compassBearing(bearing, this.compassHeading))})`);
+  }
 
   _place() {                          // letterbox the stage; nudge it a few px every 3 min so nothing static burns in
     const k = Math.floor(Date.now() / 180000) % 4, dx = [0, 3, 3, 0][k], dy = [0, 0, 3, 3][k], s = this.scale;
@@ -315,6 +446,7 @@ export class FlightBoard {
   // costs real CPU on the wall tablet. Each aircraft eases towards where it should be now (dead-reckoned from the last
   // report), so a fresh report corrects its course smoothly instead of making it jump.
   _frame() {
+    if (this._stepCompass) this._stepCompass();
     if (this.tier !== 'dome' || document.hidden || !this.state) return;
     const now = performance.now(), dt = Math.min(0.6, (now - (this.lastFrame || now)) / 1000); this.lastFrame = now;
     const ease = (tau) => (dt <= 0 ? 0 : 1 - Math.exp(-dt / tau));
@@ -362,7 +494,7 @@ export class FlightBoard {
   _flapStatic() {
     const row = (id, n, style, cls = '') => `<div class="row ${cls}" data-row="${id}" style="${style}">${'<div class="t"></div>'.repeat(n)}</div>`;
     const relative = this.compassHeading !== null;
-    const ticks = [0, 45, 90, 135, 180, 225, 270, 315].filter(a => !relative || a !== 0).map((a) => `<path d="M0 -104 V${a % 90 ? -96 : -90}" stroke="#6b7078" stroke-width="${a % 90 ? 3 : 5}" transform="rotate(${a})"/>`).join('');
+    const ticks = [0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path ${a === 0 ? 'class="compass-north-tick" visibility="' + (relative ? 'hidden' : 'visible') + '"' : ''} d="M0 -104 V${a % 90 ? -96 : -90}" stroke="#6b7078" stroke-width="${a % 90 ? 3 : 5}" transform="rotate(${a})"/>`).join('');
     return `<div class="lbl" style="left:70px;top:52px">FLIGHT</div>${row('flight', 14, 'left:70px;top:90px')}
       <div class="lbl" style="right:70px;top:52px">AIRCRAFT</div>${row('type', 9, 'right:70px;top:90px')}
       ${row('hero', 7, 'left:66px;top:200px', 'xl')}
@@ -373,7 +505,7 @@ export class FlightBoard {
       <div class="lbl" data-lbl="eta" style="left:70px;top:806px">LANDS IN</div>${row('eta', 8, 'left:70px;top:842px', 'y')}
       <div class="lbl" style="left:640px;top:806px">LOOK</div>${row('look', 9, 'left:640px;top:842px', 'y')}
       <svg class="dial" viewBox="-120 -120 240 240"><circle r="112" fill="#141518" stroke="#2f3238" stroke-width="3"/>${ticks}
-        <text y="${relative ? -96 : -66}" text-anchor="middle" font-family="BC" font-weight="800" font-size="${relative ? 19 : 30}" fill="#f2c230">${relative ? 'AHEAD' : 'N'}</text>
+        <text class="compass-label" y="${relative ? -96 : -66}" text-anchor="middle" font-family="BC" font-weight="800" font-size="${relative ? 19 : 30}" fill="#f2c230">${relative ? 'AHEAD' : 'N'}</text>
         <g class="needle"><path d="M0 -92 L30 -22 L10 -32 L10 52 L-10 52 L-10 -32 L-30 -22 Z" fill="#f2c230"/></g>
         <circle r="40" fill="#0a0a0b" stroke="#2f3238" stroke-width="3"/>
         <text class="el" y="6" text-anchor="middle" font-family="BC" font-weight="800" font-size="40" fill="#f4f1e8"></text>
@@ -414,7 +546,8 @@ export class FlightBoard {
     this._tiles('eta', m == null ? '' : m < 60 ? Math.max(1, m) + ' MIN' : Math.floor(r5 / 60) + 'H ' + String(r5 % 60).padStart(2, '0') + 'M', flip);   // (tiles: 8 characters, so shorter than the map panel's wording)
     // The needle is north-up by default, or relative to the viewer's configured heading.
     // The LOOK tile and elevation always keep their original geographical meaning.
-    this.flap.querySelector('.needle').setAttribute('transform', `rotate(${Math.round(compassBearing(a.brg, this.compassHeading))})`);
+    this._flapAircraft = a;
+    this._drawCompass(a.brg);
     this.flap.querySelector('.el').textContent = Math.round(el) + '°';
   }
 }

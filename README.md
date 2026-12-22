@@ -79,7 +79,7 @@ view: map
 | `view` | `map` | Between flyovers: `map`, `dome` (the sky view, below), or `scope` (the map, and never take over the card). |
 | `zoom` | `map_nm` (12) | Map radius in nautical miles (the screen itself shows your units). Not used by `dome`. |
 | `kiosk` | off; on in Kiosk Satellite | On a wall tablet: a tap fires `flightwall_dismiss` (the blueprint sends the tablet back) instead of stepping to the next aircraft. |
-| `compass` | `mode: north` | Flyover dial north-up by default, or fixed relative to the viewer; see below. |
+| `compass` | `mode: north` | Flyover dial north-up by default, or fixed/automatic relative to the viewer; see below. |
 | `aspect_ratio` | `16/10` | Outside panel and sections views, which size the card themselves. |
 | `page` | | `history` for the [time-lapse](#time-lapse) page. |
 
@@ -99,6 +99,25 @@ labelled AHEAD and the needle points left, right, ahead or behind you. The LOOK 
 direction and the elevation is unchanged. The map and dome are unaffected. This is a per-card setting,
 not a sensor or user preference; no device permissions are needed. Omit `compass` or use `mode: north` for
 the original north-up dial.
+
+For a phone or other mobile device with a compass, opt into automatic orientation:
+
+```yaml
+type: custom:flightwall-card
+compass:
+  mode: auto
+  declination: 13       # optional, degrees east of true north for Safari's magnetic heading
+  heading: 90          # optional fixed true-north fallback when the compass is unavailable
+```
+
+Open Home Assistant over HTTPS, then tap **Enable compass** if prompted (iOS Safari requires a user gesture).
+The arrow updates as you turn the device, using absolute orientation where available or Safari's magnetic
+compass. The correction is optional and local: east is positive, west negative, default zero.
+Safari's magnetic heading without correction is approximate; compass accuracy varies by hardware,
+browser and how the device is held, particularly in landscape. If permission is denied, readings are invalid,
+or the browser has no compass, the dial uses the optional fixed heading or defaults to north-up.
+The device heading stays in the browser and is not sent to Home Assistant or any external service.
+Map and dome views are unchanged.
 
 <img src="docs/img/dome.jpg" alt="The sky view" width="49%">
 
@@ -293,7 +312,9 @@ Open `http://<that machine>:8099`; `/healthz` says whether it can record. There'
 network. Settings go in `data/config.json`; set `home_elev_ft` there, since there's no Home Assistant to supply it,
 and `"units": "metric"` if you want it. The card's options are address parameters here: `?quiet=dome`,
 `?tier=scope`, `?zoom=15`, and `?kiosk=1` on a wall tablet. Add `?compass_heading=90` (or
-`&compass_heading=90` with other parameters) for the same fixed viewing direction.
+`&compass_heading=90` with other parameters) for the same fixed viewing direction. For automatic orientation use
+`?compass_mode=auto` with optional `&compass_declination=13` and `&compass_heading=90` (fallback).
+The demo works with either mode, for example `?demo=flyover&compass_mode=auto&compass_declination=13`.
 
 To drive a tablet, set `FW_WEBHOOK_URL` in `.env`: flyovers are POSTed to it with `-start`, `-end` or `-beat` (a
 heartbeat every 5 minutes) added to the end, and with `?kiosk=1` a tap sends `-home`. Home Assistant webhook
