@@ -35,6 +35,14 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 const up = (s) => String(s == null ? '' : s).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const city = (s) => CITY[up(s)] || up(s);
 const dirWord = (brg) => DIRS[Math.floor(((brg + 22.5) % 360) / 45)];
+// A missing or invalid standalone URL option keeps the original north-up dial.
+export function parseCompassHeading(value) {
+  if ((typeof value !== 'number' && typeof value !== 'string') ||
+      (typeof value === 'string' && !value.trim())) return null;
+  const heading = Number(value);
+  return Number.isFinite(heading) && heading >= 0 && heading < 360 ? heading : null;
+}
+export const compassBearing = (bearing, heading) => heading === null ? bearing : ((bearing - heading + 540) % 360) - 180;
 const altColor = (a) => (a.kind === 'military' ? '#ff6b6b' : a.alt < 10000 ? '#ffcf5a' : a.alt < 25000 ? '#7ee0a2' : '#7cc0ff');
 const howHigh = (el) => (el >= 78 ? 'straight up' : el >= 55 ? 'nearly overhead' : el >= 30 ? 'halfway up the sky' : el >= 12 ? 'low over the trees' : 'low on the horizon');
 // Units: imperial, or metric when the server says so (Home Assistant's unit system, or "units" in config.json)
@@ -115,6 +123,7 @@ export class FlightBoard {
   constructor(host, opts = {}) {
     this.api = (opts.api || '').replace(/\/$/, ''); this.demo = opts.demo || null; this.forceTier = opts.tier || null;
     this.quiet = opts.quiet === 'dome' ? 'dome' : 'map'; this.base = null; this.statKey = ''; this.zoom = +opts.zoom || null; this.build = opts.build || null; this.kiosk = !!opts.kiosk; this.rot = []; this.lastIdx = 0;
+    this.compassHeading = parseCompassHeading(opts.compassHeading);
     this.acs = new Map(); this.curId = null; this.trailId = null; this.spot = null; this.lastFrame = 0;
     this.state = null; this.got = 0; this.failed = 0; this.idx = 0; this.cycleAt = performance.now(); this.tier = null; this.flapKey = null;
     const st = document.createElement('style'); st.textContent = CSS.replace(/BASE/g, this.api ? this.api + '/' : ''); document.head.appendChild(st);
@@ -352,7 +361,8 @@ export class FlightBoard {
   // ---------------------------------------------------------------- split-flap takeover
   _flapStatic() {
     const row = (id, n, style, cls = '') => `<div class="row ${cls}" data-row="${id}" style="${style}">${'<div class="t"></div>'.repeat(n)}</div>`;
-    const ticks = [0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path d="M0 -104 V${a % 90 ? -96 : -90}" stroke="#6b7078" stroke-width="${a % 90 ? 3 : 5}" transform="rotate(${a})"/>`).join('');
+    const relative = this.compassHeading !== null;
+    const ticks = [0, 45, 90, 135, 180, 225, 270, 315].filter(a => !relative || a !== 0).map((a) => `<path d="M0 -104 V${a % 90 ? -96 : -90}" stroke="#6b7078" stroke-width="${a % 90 ? 3 : 5}" transform="rotate(${a})"/>`).join('');
     return `<div class="lbl" style="left:70px;top:52px">FLIGHT</div>${row('flight', 14, 'left:70px;top:90px')}
       <div class="lbl" style="right:70px;top:52px">AIRCRAFT</div>${row('type', 9, 'right:70px;top:90px')}
       ${row('hero', 7, 'left:66px;top:200px', 'xl')}
@@ -363,7 +373,7 @@ export class FlightBoard {
       <div class="lbl" data-lbl="eta" style="left:70px;top:806px">LANDS IN</div>${row('eta', 8, 'left:70px;top:842px', 'y')}
       <div class="lbl" style="left:640px;top:806px">LOOK</div>${row('look', 9, 'left:640px;top:842px', 'y')}
       <svg class="dial" viewBox="-120 -120 240 240"><circle r="112" fill="#141518" stroke="#2f3238" stroke-width="3"/>${ticks}
-        <text y="-66" text-anchor="middle" font-family="BC" font-weight="800" font-size="30" fill="#f2c230">N</text>
+        <text y="${relative ? -96 : -66}" text-anchor="middle" font-family="BC" font-weight="800" font-size="${relative ? 19 : 30}" fill="#f2c230">${relative ? 'AHEAD' : 'N'}</text>
         <g class="needle"><path d="M0 -92 L30 -22 L10 -32 L10 52 L-10 52 L-10 -32 L-30 -22 Z" fill="#f2c230"/></g>
         <circle r="40" fill="#0a0a0b" stroke="#2f3238" stroke-width="3"/>
         <text class="el" y="6" text-anchor="middle" font-family="BC" font-weight="800" font-size="40" fill="#f4f1e8"></text>
@@ -402,8 +412,9 @@ export class FlightBoard {
     const m = a.eta_min, r5 = m == null ? 0 : Math.round(m / 5) * 5;
     lbl('eta', m == null ? '' : 'LANDS IN');
     this._tiles('eta', m == null ? '' : m < 60 ? Math.max(1, m) + ' MIN' : Math.floor(r5 / 60) + 'H ' + String(r5 % 60).padStart(2, '0') + 'M', flip);   // (tiles: 8 characters, so shorter than the map panel's wording)
-    // the dial: needle = which way to look (north up), number = how far above the horizon
-    this.flap.querySelector('.needle').setAttribute('transform', `rotate(${Math.round(a.brg)})`);
+    // The needle is north-up by default, or relative to the viewer's configured heading.
+    // The LOOK tile and elevation always keep their original geographical meaning.
+    this.flap.querySelector('.needle').setAttribute('transform', `rotate(${Math.round(compassBearing(a.brg, this.compassHeading))})`);
     this.flap.querySelector('.el').textContent = Math.round(el) + '°';
   }
 }

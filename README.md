@@ -79,8 +79,26 @@ view: map
 | `view` | `map` | Between flyovers: `map`, `dome` (the sky view, below), or `scope` (the map, and never take over the card). |
 | `zoom` | `map_nm` (12) | Map radius in nautical miles (the screen itself shows your units). Not used by `dome`. |
 | `kiosk` | off; on in Kiosk Satellite | On a wall tablet: a tap fires `flightwall_dismiss` (the blueprint sends the tablet back) instead of stepping to the next aircraft. |
+| `compass` | `mode: north` | Flyover dial north-up by default, or fixed relative to the viewer; see below. |
 | `aspect_ratio` | `16/10` | Outside panel and sections views, which size the card themselves. |
 | `page` | | `history` for the [time-lapse](#time-lapse) page. |
+
+On a fixed wall tablet, the flyover dial can instead show the direction relative to the viewer:
+
+```yaml
+type: custom:flightwall-card
+kiosk: true
+compass:
+  mode: fixed
+  heading: 90
+```
+
+Set `heading` to the direction **you face when looking at the screen**, in degrees clockwise from true north
+(0 north, 90 east, 180 south, 270 west; fractional degrees allowed). The top of the flyover dial is then
+labelled AHEAD and the needle points left, right, ahead or behind you. The LOOK text remains a cardinal
+direction and the elevation is unchanged. The map and dome are unaffected. This is a per-card setting,
+not a sensor or user preference; no device permissions are needed. Omit `compass` or use `mode: north` for
+the original north-up dial.
 
 <img src="docs/img/dome.jpg" alt="The sky view" width="49%">
 
@@ -274,7 +292,8 @@ docker compose up -d
 Open `http://<that machine>:8099`; `/healthz` says whether it can record. There's no login, so keep it on your home
 network. Settings go in `data/config.json`; set `home_elev_ft` there, since there's no Home Assistant to supply it,
 and `"units": "metric"` if you want it. The card's options are address parameters here: `?quiet=dome`,
-`?tier=scope`, `?zoom=15`, and `?kiosk=1` on a wall tablet.
+`?tier=scope`, `?zoom=15`, and `?kiosk=1` on a wall tablet. Add `?compass_heading=90` (or
+`&compass_heading=90` with other parameters) for the same fixed viewing direction.
 
 To drive a tablet, set `FW_WEBHOOK_URL` in `.env`: flyovers are POSTed to it with `-start`, `-end` or `-beat` (a
 heartbeat every 5 minutes) added to the end, and with `?kiosk=1` a tap sends `-home`. Home Assistant webhook

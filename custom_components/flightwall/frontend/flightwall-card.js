@@ -5,6 +5,7 @@
  *   zoom: 12                      map radius in nautical miles (default: map_nm in the config, 12)
  *   kiosk: true                   wall tablet: a tap fires flightwall_dismiss (the blueprint sends the tablet back to
  *                                 its home view) instead of stepping to the next aircraft. On by itself in Kiosk Satellite.
+ *   compass: { mode: fixed, heading: 90 }   flyover dial relative to a fixed true-north viewing direction
  *   aspect_ratio: 16/10           when not in a panel view (a panel view fills the screen)
  *   page: history                 the time-lapse page instead of the live board
  *
@@ -18,6 +19,13 @@ class FlightwallCard extends HTMLElement {
 
   setConfig(c) {
     if (c.view && !['map', 'dome', 'scope'].includes(c.view)) throw new Error('view must be map, dome or scope');
+    const compass = c.compass;
+    if (compass !== undefined && (!compass || typeof compass !== 'object' || Array.isArray(compass) ||
+        !['north', 'fixed'].includes(compass.mode))) throw new Error('compass.mode must be north or fixed');
+    if (compass && compass.mode === 'fixed' &&
+        (!Number.isFinite(compass.heading) || compass.heading < 0 || compass.heading >= 360)) {
+      throw new Error('compass.heading must be a number from 0 to less than 360 degrees');
+    }
     const old = this._c ? JSON.stringify(this._c) : null;
     this._c = { ...(c || {}) };
     if (old !== null && old !== JSON.stringify(this._c)) { this._url = null; this._load(); }
@@ -93,6 +101,7 @@ class FlightwallCard extends HTMLElement {
     if (c.view === 'dome') q.set('quiet', 'dome');
     if (c.view === 'scope') q.set('tier', 'scope');
     if (c.zoom) q.set('zoom', String(c.zoom));
+    if (c.page !== 'history' && c.compass && c.compass.mode === 'fixed') q.set('compass_heading', String(c.compass.heading));
     if (c.kiosk || (c.kiosk !== false && window.kioskSatellite)) q.set('kiosk', '1');
     const url = r.url + (c.page === 'history' ? 'history.html' : '') + (q.toString() ? '?' + q : '');
     if (url !== this._url) { this._url = url; this.shadowRoot.querySelector('iframe').src = url; }
