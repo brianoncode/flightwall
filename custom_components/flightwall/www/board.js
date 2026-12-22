@@ -254,17 +254,35 @@ export class FlightBoard {
       button.remove(); status.remove();
     };
     status.addEventListener('click', (e) => e.stopPropagation());
-    button.addEventListener('click', async (e) => {
-      e.stopPropagation(); button.disabled = true;
+    const request = async (interactive) => {
+      button.disabled = true;
       try {
-        if (await Orientation.requestPermission(true) === 'granted') listen();
-        else if (!stopped) reset('Compass permission denied');
-      } catch (err) { if (!stopped) reset('Compass permission unavailable'); }
+        const permission = await Orientation.requestPermission(true);
+        if (stopped) return;
+        if (permission === 'granted') listen();
+        else if (!interactive) message('', true);
+        else reset('Compass permission denied');
+      } catch (err) {
+        if (stopped) return;
+        // With no user gesture Safari rejects requests that would prompt.
+        // Retry only from the button, not on a timer or every visibility change.
+        if (!interactive) message('', true);
+        else reset('Compass permission unavailable');
+      }
       finally { button.disabled = false; }
+    };
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      return request(true);
     });
     if (!window.isSecureContext) reset('Compass requires HTTPS');
     else if (!Orientation) reset('Compass unsupported');
-    else if (typeof Orientation.requestPermission === 'function') message('', true);
+    else if (typeof Orientation.requestPermission === 'function') {
+      // A previously granted permission can resolve without a user gesture.
+      // Do not show a button on every dashboard visit just because the API exists.
+      message('Checking compass permission · ' + fallback);
+      return request(false);
+    }
     else listen();
   }
 

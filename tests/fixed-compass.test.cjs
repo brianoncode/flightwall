@@ -132,10 +132,14 @@ test('auto waits for permission, follows readings, falls back and cleans up', as
     addEventListener(name, cb) { this.handlers[name] = cb; }
   });
   const oldWindow = global.window, oldDocument = global.document;
-  let permission = 'granted';
+  let permission = 'prompt', requests = 0;
   const w = {
     isSecureContext: true, screen: { orientation: { angle: 0 } },
-    DeviceOrientationEvent: { requestPermission: async absolute => { assert.equal(absolute, true); return permission; } },
+    DeviceOrientationEvent: { requestPermission: async absolute => {
+      assert.equal(absolute, true); requests++;
+      if (permission === 'prompt') throw new Error('NotAllowedError');
+      return permission;
+    } },
     addEventListener: (k, v) => handlers.set(k, v), removeEventListener: k => handlers.delete(k)
   };
   global.window = w;
@@ -148,11 +152,14 @@ test('auto waits for permission, follows readings, falls back and cleans up', as
   x.compassHeading = x.compassFallback = 44; x.compassDeclination = 13;
   x._refreshCompass = () => {};
   try {
-    x._startCompass();
+    await x._startCompass();
     const [status, button] = elements;
     assert.equal(button.hidden, false);
     assert.equal(handlers.size, 0);
+    assert.equal(requests, 1);
+    permission = 'granted';
     await button.handlers.click({ stopPropagation() {} });
+    assert.equal(requests, 2);
     assert.equal(button.hidden, true);
     handlers.get('deviceorientation')({ webkitCompassHeading: 340 });
     assert.equal(x.compassHeading, 353);
@@ -165,8 +172,19 @@ test('auto waits for permission, follows readings, falls back and cleans up', as
     x._stopCompass();
     assert.equal(handlers.size, 0); assert.equal(docHandlers.size, 0);
     assert.ok(elements.every(e => e.removed));
+    // A reload with retained permission should subscribe without a click.
+    elements.length = 0;
+    await x._startCompass();
+    assert.equal(requests, 3);
+    assert.equal(elements[1].hidden, true);
+    assert.ok(handlers.has('deviceorientation'));
+    handlers.get('deviceorientation')({ webkitCompassHeading: 31 });
+    assert.equal(x.compassHeading, 44);
+    assert.equal(elements[0].hidden, true);
+    x._stopCompass();
     permission = 'denied'; elements.length = 0;
-    x._startCompass();
+    await x._startCompass();
+    assert.equal(elements[1].hidden, false);
     await elements[1].handlers.click({ stopPropagation() {} });
     assert.match(elements[0].textContent, /permission denied/);
     assert.equal(x.compassHeading, 44);

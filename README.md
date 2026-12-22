@@ -110,7 +110,8 @@ compass:
   heading: 90          # optional fixed true-north fallback when the compass is unavailable
 ```
 
-Open Home Assistant over HTTPS, then tap **Enable compass** if prompted (iOS Safari requires a user gesture).
+Open Home Assistant over HTTPS. Previously granted permission is reused automatically where the browser
+allows it; tap **Enable compass** if prompted (iOS Safari requires a user gesture to grant access).
 The arrow updates as you turn the device, using absolute orientation where available or Safari's magnetic
 compass. The correction is optional and local: east is positive, west negative, default zero.
 Safari's magnetic heading without correction is approximate; compass accuracy varies by hardware,
